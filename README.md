@@ -75,6 +75,39 @@ Run the Java API migration on the original service while Maven can still resolve
 
 `io.github.arazei.rewrite.recipes.migration.boot4.ConfigureApplicationProperties` sets `management.opentelemetry.tracing.export.otlp.transport` to `GRPC` and `management.otlp.metrics.export.enabled` to the YAML boolean `false` in the base document of existing `src/main/resources/application.yml` files. It adds missing keys and updates existing nested or dotted keys in place; profile documents and separate profile files are left untouched.
 
+### Finish an existing Spring Boot 4 migration
+
+`MigrateSpringOpenApiGenerator` also runs on its own. It upgrades `openapi-generator-maven-plugin` to `7.28.0` when the declared version is older, reusing the version property when it is declared in the same POM. It enables `useSpringBoot4` and `useJackson3` for `spring` configurations. Generator `7.20.0` introduced those options, and `7.22.0` allowed them together with `openApiNullable`. [OpenAPI Generator 7.20.0 source](https://github.com/OpenAPITools/openapi-generator/blob/v7.20.0/modules/openapi-generator/src/main/java/org/openapitools/codegen/languages/SpringCodegen.java) · [Support for `openApiNullable` with Jackson 3](https://github.com/OpenAPITools/openapi-generator/pull/23331)
+
+From the service root, preview the generator change with Maven and the service's usual settings file.
+
+```bash
+mvn -s settings.xml org.openrewrite.maven:rewrite-maven-plugin:6.46.1:dryRunNoFork \
+  -Drewrite.recipeArtifactCoordinates=org.openrewrite.recipe:rewrite-spring:6.37.1 \
+  -Drewrite.activeRecipes=io.github.arazei.rewrite.recipes.migration.boot4.MigrateSpringOpenApiGenerator \
+  '-Drewrite.configLocation=/path/to/openrewrite/examples/migration-boot4.yml' \
+  -Drewrite.failOnInvalidActiveRecipes=true
+```
+
+Use the same `io.github.arazei.rewrite.recipes.migration.boot4.` prefix to select any applicable cleanup recipe in `rewrite.activeRecipes`. For `RemoveLegacySwaggerCore`, install this project's JAR and add `io.github.arazei:rewrite-recipes:1.0.0-SNAPSHOT` to `rewrite.recipeArtifactCoordinates`.
+
+| Recipe | When to use it |
+| --- | --- |
+| `RemoveLegacySwaggerCore` | The POM already resolves `io.swagger.core.v3:swagger-core` 3.x on the compile classpath, for example via Springdoc 3.2.1. The recipe removes the direct and managed `swagger-core-jakarta` entries and removes `swagger-core.version` if unused. Check custom Swagger mapper code against the Swagger Core 3 API. [Springdoc 3.2.1 release notes](https://github.com/springdoc/springdoc-openapi/releases/tag/v3.2.1) |
+| `RemoveFeignJackson` | The service uses another codec. If the service uses the Jackson codec explicitly, migrate the dependency and codec classes to `feign-jackson3` at the resolved `feign-core` version. [OpenFeign Jackson 3 codec](https://github.com/OpenFeign/feign/tree/master/jackson3) |
+| `RemoveDirectSpringWeb` | The module declares `spring-boot-starter-webmvc` and the starter supplies `spring-web` with the required scope. |
+| `RemoveSpringBootPropertiesMigrator` | The service's configuration migration is complete. |
+
+Review `target/rewrite/rewrite.patch`, apply the selected recipes with `runNoFork`, and run `mvn -s settings.xml clean verify` to regenerate and compile the sources. Check the resolved dependencies with the same settings and profiles used for the build.
+
+```bash
+mvn -s settings.xml dependency:tree \
+  '-Dincludes=org.openapitools:jackson-databind-nullable,org.springdoc:*,io.swagger.core.v3:*,org.springframework.cloud:*,io.github.openfeign:*,org.springframework:spring-web,tools.jackson.core:jackson-databind,com.fasterxml.jackson.core:jackson-databind'
+mvn -s settings.xml help:effective-pom -Dverbose -Doutput=target/effective-pom.xml
+```
+
+For generated models using `JsonNullable` with Jackson 3, confirm that the service resolves `jackson-databind-nullable` 0.2.10 or later and that its mapper uses `JsonNullableJackson3Module`. If generation uses `openApiNullableUsePresent`, check for 0.2.13 or later. Use the effective POM to trace the nullable and Feign versions to their BOM. Springdoc lists 3.2.1 as compatible with Boot 4.1.x, and Spring Cloud 2025.1 supports Boot 4.1.x starting with 2025.1.2. [Jackson 3 support](https://github.com/OpenAPITools/jackson-databind-nullable/pull/117) · [`@Present` support](https://github.com/OpenAPITools/jackson-databind-nullable/releases/tag/v0.2.13) · [Springdoc compatibility matrix](https://springdoc.org/#what-is-the-compatibility-matrix-of-springdoc-openapi-with-spring-boot) · [Spring Cloud compatibility matrix](https://spring.io/projects/spring-cloud#overview)
+
 ## Applicability conditions
 
 - Each Maven module is checked independently. The regular JAR `org.apache.avro:avro:1.12.2` must be present on the compile and runtime classpaths. Transitive dependencies and versions from dependency management are supported. Other versions, including 1.11.5 and 1.12.1, are skipped.
