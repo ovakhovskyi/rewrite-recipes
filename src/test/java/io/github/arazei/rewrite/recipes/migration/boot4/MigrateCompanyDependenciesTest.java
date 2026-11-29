@@ -8,6 +8,7 @@ import org.openrewrite.xml.internal.XmlPrinter;
 import org.openrewrite.xml.tree.Xml;
 
 import java.nio.file.Path;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -33,7 +34,7 @@ class MigrateCompanyDependenciesTest {
     }
 
     @Test
-    void updatesExistingImportAndOnlyTheTargetedDirectDependencies() {
+    void updatesExistingImportAndPreservesDependenciesWithoutAResolvedModel() {
         String managed = dependency("ua.aval.myraif.platform", "managed", "6");
         String unrelated = dependency("example.ua.aval.myraif", "external", "7");
         String alreadyManaged = dependency("ua.aval.myraif", "configured", null);
@@ -61,11 +62,11 @@ class MigrateCompanyDependenciesTest {
         var management = child(child(root, "dependencyManagement"), "dependencies").getChildren("dependency");
         assertEquals(2, management.size());
         assertEquals(managed, print(management.getFirst()));
-        assertEquals("<dependencies>" + dependency("ua.raiffeisen.myraif", "myraif-bff-error-handling-lib", null)
+        assertEquals("<dependencies>" + dependency("ua.aval.myraif", "myraif-bff-error-handling-lib", "4.0.0-SNAPSHOT")
                         .replace("</dependency>", fields + "</dependency>") +
-                        dependency("ua.aval.myraif.extension", "extension", null) +
-                        dependency("ua.aval.myraifcustom", "custom", null) +
-                        dependency("ua.raiffeisen.myraif.services", "service", null) +
+                        dependency("ua.aval.myraif.extension", "extension", "${other.version}") +
+                        dependency("ua.aval.myraifcustom", "custom", "2") +
+                        dependency("ua.raiffeisen.myraif.services", "service", "3") +
                         alreadyManaged + unrelated + "</dependencies>", print(child(root, "dependencies")));
         assertEquals(profiles, print(child(root, "profiles")));
         assertEquals(build, print(child(root, "build")));
@@ -161,6 +162,6 @@ class MigrateCompanyDependenciesTest {
     }
 
     private static Xml.Document migrate(Xml.Document pom) {
-        return (Xml.Document) new MigrateCompanyDependencies().getVisitor().visit(pom, new InMemoryExecutionContext());
+        return (Xml.Document) new MigrateCompanyDependencies().getVisitor(Map.of()).visit(pom, new InMemoryExecutionContext());
     }
 }

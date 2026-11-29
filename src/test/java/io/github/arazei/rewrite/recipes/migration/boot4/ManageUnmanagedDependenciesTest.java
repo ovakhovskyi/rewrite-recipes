@@ -17,6 +17,7 @@ import org.openrewrite.xml.tree.Xml;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -182,7 +183,7 @@ class ManageUnmanagedDependenciesTest {
                     @Override
                     public Xml.Document visitDocument(Xml.Document document, ExecutionContext ctx) {
                         return PARENT.equals(document.getSourcePath()) ? (Xml.Document) new MigrateCompanyDependencies()
-                                .getVisitor().visitNonNull(document, ctx, getCursor().getParentOrThrow()) : document;
+                                .getVisitor(Map.of()).visitNonNull(document, ctx, getCursor().getParentOrThrow()) : document;
                     }
                 };
             }

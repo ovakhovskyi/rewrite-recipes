@@ -1,19 +1,33 @@
 package io.github.arazei.rewrite.recipes.migration.boot4;
 
+import org.openrewrite.Cursor;
 import org.openrewrite.ExecutionContext;
-import org.openrewrite.Recipe;
+import org.openrewrite.ScanningRecipe;
 import org.openrewrite.TreeVisitor;
 import org.openrewrite.internal.ListUtils;
+import org.openrewrite.marker.Markup;
+import org.openrewrite.maven.MavenDownloadingException;
+import org.openrewrite.maven.MavenDownloadingExceptions;
+import org.openrewrite.maven.MavenIsoVisitor;
 import org.openrewrite.maven.MavenTagInsertionComparator;
+import org.openrewrite.maven.tree.MavenResolutionResult;
+import org.openrewrite.maven.tree.Pom;
+import org.openrewrite.maven.tree.ResolvedPom;
 import org.openrewrite.xml.AddToTagVisitor;
 import org.openrewrite.xml.XPathMatcher;
 import org.openrewrite.xml.XmlIsoVisitor;
 import org.openrewrite.xml.tree.Xml;
 
-public final class MigrateCompanyDependencies extends Recipe {
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+public final class MigrateCompanyDependencies extends ScanningRecipe<Map<Path, Pom>> {
     private static final String OLD_GROUP = "ua.aval.myraif";
     private static final String COMPANY_GROUP = "ua.raiffeisen.myraif";
     private static final String BOM_ARTIFACT = "myraif-platform-dependencies";
+    private static final String BFF_ARTIFACT = "myraif-bff-error-handling-lib";
     private static final String BOM_PROPERTY = "myraif.platform.dependencies.version";
     private static final String ALTERNATE_BOM_PROPERTY = "myraif-platform-dependencies.version";
     private static final String SELECTED_PROPERTY = "myraif.bom.selectedProperty";
@@ -45,8 +59,23 @@ public final class MigrateCompanyDependencies extends Recipe {
     }
 
     @Override
-    public TreeVisitor<?, ExecutionContext> getVisitor() {
-        // Match declarations in the POM so edits do not require resolving the new BOM first.
+    public Map<Path, Pom> getInitialValue(ExecutionContext ctx) {
+        return new ConcurrentHashMap<>();
+    }
+
+    @Override
+    public TreeVisitor<?, ExecutionContext> getScanner(Map<Path, Pom> projectPoms) {
+        return new MavenIsoVisitor<ExecutionContext>() {
+            @Override
+            public Xml.Document visitDocument(Xml.Document document, ExecutionContext ctx) {
+                projectPoms.put(document.getSourcePath(), MavenPomModels.read(document, getResolutionResult()));
+                return document;
+            }
+        };
+    }
+
+    @Override
+    public TreeVisitor<?, ExecutionContext> getVisitor(Map<Path, Pom> projectPoms) {
         return new XmlIsoVisitor<ExecutionContext>() {
             @Override
             public Xml.Document visitDocument(Xml.Document document, ExecutionContext ctx) {
@@ -54,7 +83,34 @@ public final class MigrateCompanyDependencies extends Recipe {
                     return document;
                 }
                 getCursor().putMessage(SELECTED_PROPERTY, selectBomProperty(document.getRoot()));
-                return super.visitDocument(document, ctx);
+                Xml.Document withBom = super.visitDocument(document, ctx);
+                var model = document.getMarkers().findFirst(MavenResolutionResult.class).orElse(null);
+                if (model == null) {
+                    return withBom;
+                }
+
+                var reactor = MavenPomModels.reactor(model, projectPoms);
+                try {
+                    ResolvedPom pom = MavenPomModels.resolve(withBom, model, reactor, ctx);
+                    Xml.Document migrated = migrateDirectDependencies(withBom, pom, model.getPom(), ctx);
+                    if (migrated != withBom) {
+                        pom = MavenPomModels.resolve(migrated, model, reactor, ctx);
+                    }
+                    var updatedModel = model.withPom(pom);
+                    if (!model.getDependencies().isEmpty()) {
+                        updatedModel = updatedModel.resolveDependencies(MavenPomModels.downloader(model, reactor, ctx), ctx);
+                    }
+                    if (pom == model.getPom() && updatedModel.getDependencies().equals(model.getDependencies())) {
+                        return migrated;
+                    }
+                    return migrated.withMarkers(migrated.getMarkers().setByType(updatedModel));
+                } catch (MavenDownloadingException e) {
+                    return e.warn(withBom);
+                } catch (MavenDownloadingExceptions e) {
+                    return e.warn(withBom);
+                } catch (UncheckedIOException e) {
+                    return Markup.warn(withBom, e);
+                }
             }
 
             @Override
@@ -79,15 +135,6 @@ public final class MigrateCompanyDependencies extends Recipe {
                     t = setValue(t, "version", reference(property), ctx);
                     t = setValue(t, "type", "pom", ctx);
                     t = setValue(t, "scope", "import", ctx);
-                } else if (DIRECT_DEPENDENCY.matches(getCursor())) {
-                    String group = t.getChildValue("groupId").orElse("").strip();
-                    if (OLD_GROUP.equals(group) && hasValue(t, "artifactId", "myraif-bff-error-handling-lib")) {
-                        t = t.withChildValue("groupId", COMPANY_GROUP);
-                    }
-                    if (group.startsWith(OLD_GROUP) || group.startsWith(COMPANY_GROUP)) {
-                        t = t.withContent(ListUtils.map(t.getContent(), child ->
-                                child instanceof Xml.Tag element && "version".equals(element.getName()) ? null : child));
-                    }
                 }
                 return t;
             }
@@ -111,6 +158,63 @@ public final class MigrateCompanyDependencies extends Recipe {
                 return updated;
             }
         };
+    }
+
+    private static Xml.Document migrateDirectDependencies(Xml.Document document, ResolvedPom pom,
+                                                         ResolvedPom originalPom, ExecutionContext ctx) {
+        return (Xml.Document) new XmlIsoVisitor<ExecutionContext>() {
+            @Override
+            public Xml.Tag visitTag(Xml.Tag tag, ExecutionContext ctx) {
+                if (DIRECT_DEPENDENCY.matches(getCursor())) {
+                    return migrateDependency(tag, pom, originalPom, getCursor().getParentOrThrow(), ctx);
+                }
+                return super.visitTag(tag, ctx);
+            }
+        }.visitNonNull(document, ctx);
+    }
+
+    private static Xml.Tag migrateDependency(Xml.Tag dependency, ResolvedPom pom, ResolvedPom originalPom,
+                                             Cursor parent, ExecutionContext ctx) {
+        String group = resolvedValue(dependency, "groupId", pom);
+        String artifact = resolvedValue(dependency, "artifactId", pom);
+        if (group == null || artifact == null || !(group.startsWith(OLD_GROUP) || group.startsWith(COMPANY_GROUP))) {
+            return dependency;
+        }
+        String type = resolvedValue(dependency, "type", pom);
+        String classifier = resolvedValue(dependency, "classifier", pom);
+
+        boolean relocateBff = OLD_GROUP.equals(group) && BFF_ARTIFACT.equals(artifact)
+                && managedByCompanyBom(pom, COMPANY_GROUP, artifact, type, classifier);
+        Xml.Tag migrated = relocateBff ? dependency.withChildValue("groupId", COMPANY_GROUP) : dependency;
+        Xml.Tag version = dependency.getChild("version").orElse(null);
+        if (version != null && (relocateBff || managedByCompanyBom(pom, group, artifact, type, classifier))) {
+            return migrated.withContent(ListUtils.map(migrated.getContent(), child -> child == version ? null : child));
+        }
+        if (version == null && !relocateBff && !isResolvedVersion(pom.getManagedVersion(group, artifact, type, classifier))) {
+            String originalVersion = originalPom.getManagedVersion(group, artifact, type, classifier);
+            if (isResolvedVersion(originalVersion)) {
+                return (Xml.Tag) new AddToTagVisitor<ExecutionContext>(migrated, Xml.Tag.build(wrap("version", originalVersion)))
+                        .visitNonNull(migrated, ctx, parent);
+            }
+        }
+        return migrated;
+    }
+
+    private static boolean managedByCompanyBom(ResolvedPom pom, String group, String artifact, String type, String classifier) {
+        var managed = pom.getManagedDependency(group, artifact, type, classifier);
+        if (managed == null || !isResolvedVersion(pom.getValue(managed.getVersion()))) {
+            return false;
+        }
+        var bom = managed.getBomGav();
+        return bom != null && COMPANY_GROUP.equals(bom.getGroupId()) && BOM_ARTIFACT.equals(bom.getArtifactId());
+    }
+
+    private static boolean isResolvedVersion(String version) {
+        return version != null && !version.isBlank() && !version.contains("${");
+    }
+
+    private static String resolvedValue(Xml.Tag dependency, String name, ResolvedPom pom) {
+        return pom.getValue(dependency.getChildValue(name).map(String::strip).orElse(null));
     }
 
     private static String selectBomProperty(Xml.Tag project) {

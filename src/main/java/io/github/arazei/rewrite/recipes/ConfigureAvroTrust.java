@@ -43,6 +43,7 @@ public final class ConfigureAvroTrust extends ScanningRecipe<ConfigureAvroTrust.
     private static final Path FACTORIES = Path.of("src/main/resources/META-INF/spring.factories");
     private static final String APPLICATION = "org.springframework.boot.autoconfigure.SpringBootApplication";
     private static final String AVRO_GENERATED = "org.apache.avro.specific.AvroGenerated";
+    private static final String FOLLOW_UP = ConfigureAvroTrust.class.getName() + ".followUp";
     private final transient Decisions decisions = new Decisions(this);
 
     @Option(displayName = "Additional trusted package",
@@ -55,6 +56,11 @@ public final class ConfigureAvroTrust extends ScanningRecipe<ConfigureAvroTrust.
             example = "[com.example.orders, com.example.payments]", required = false)
     private final List<String> trustedPackagePrefixes;
 
+    @Option(displayName = "Run after POM migrations",
+            description = "Scan in the third cycle, after the Boot 4 migration updates and cleans up the dependency graph.",
+            required = false)
+    private final Boolean afterPomMigrations;
+
     public ConfigureAvroTrust() {
         this(null);
     }
@@ -63,12 +69,18 @@ public final class ConfigureAvroTrust extends ScanningRecipe<ConfigureAvroTrust.
         this(trustedPackage, null);
     }
 
+    public ConfigureAvroTrust(String trustedPackage, List<String> trustedPackagePrefixes) {
+        this(trustedPackage, trustedPackagePrefixes, null);
+    }
+
     @JsonCreator
     public ConfigureAvroTrust(@JsonProperty("trustedPackage") String trustedPackage,
-                              @JsonProperty("trustedPackagePrefixes") List<String> trustedPackagePrefixes) {
+                              @JsonProperty("trustedPackagePrefixes") List<String> trustedPackagePrefixes,
+                              @JsonProperty("afterPomMigrations") Boolean afterPomMigrations) {
         this.trustedPackage = trustedPackage;
         this.trustedPackagePrefixes = trustedPackagePrefixes == null ? null :
                 Collections.unmodifiableList(new ArrayList<>(trustedPackagePrefixes));
+        this.afterPomMigrations = afterPomMigrations;
     }
 
     public String getTrustedPackage() {
@@ -102,6 +114,15 @@ public final class ConfigureAvroTrust extends ScanningRecipe<ConfigureAvroTrust.
     }
     @Override public Scan getInitialValue(ExecutionContext ctx) { return new Scan(); }
 
+    @Override public boolean causesAnotherCycle() {
+        return Boolean.TRUE.equals(afterPomMigrations);
+    }
+
+    private boolean waitingForPomMigrations(ExecutionContext ctx) {
+        // The second edit phase reconciles reactor POMs and runs the deferred Maven cleanup.
+        return Boolean.TRUE.equals(afterPomMigrations) && ctx.getCycle() < 3;
+    }
+
     static final class Scan {
         final Map<Path, Module> modules = new LinkedHashMap<>();
         final Map<Path, SourceFile> sources = new HashMap<>();
@@ -111,7 +132,7 @@ public final class ConfigureAvroTrust extends ScanningRecipe<ConfigureAvroTrust.
     @Override public TreeVisitor<?, ExecutionContext> getScanner(Scan scan) {
         return new TreeVisitor<Tree, ExecutionContext>() {
             @Override public Tree visit(Tree tree, ExecutionContext ctx) {
-                if (tree instanceof SourceFile file) {
+                if (tree instanceof SourceFile file && !waitingForPomMigrations(ctx)) {
                     Path path = file.getSourcePath().normalize();
                     if (path.getFileName().toString().equals("pom.xml")) {
                         Module module = file.getMarkers().findFirst(MavenResolutionResult.class)
@@ -329,6 +350,9 @@ public final class ConfigureAvroTrust extends ScanningRecipe<ConfigureAvroTrust.
         return new TreeVisitor<Tree, ExecutionContext>() {
             @Override public Tree visit(Tree tree, ExecutionContext ctx) {
                 if (tree instanceof SourceFile file) {
+                    if (waitingForPomMigrations(ctx) && file.getMarkers().findFirst(MavenResolutionResult.class).isPresent()) {
+                        ctx.putMessage(FOLLOW_UP, true);
+                    }
                     return scan.edits.getOrDefault(file.getSourcePath().normalize(), file);
                 }
                 return tree;

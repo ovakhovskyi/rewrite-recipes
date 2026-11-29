@@ -1,5 +1,6 @@
 package io.github.arazei.rewrite.recipes.migration.boot4;
 
+import io.github.arazei.rewrite.recipes.ConfigureAvroTrust;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -7,8 +8,11 @@ import org.openrewrite.InMemoryExecutionContext;
 import org.openrewrite.Parser;
 import org.openrewrite.Recipe;
 import org.openrewrite.SourceFile;
+import org.openrewrite.config.CompositeRecipe;
 import org.openrewrite.internal.InMemoryLargeSourceSet;
+import org.openrewrite.java.JavaParser;
 import org.openrewrite.maven.ChangePropertyValue;
+import org.openrewrite.maven.ExcludeDependency;
 import org.openrewrite.maven.MavenExecutionContextView;
 import org.openrewrite.maven.MavenParser;
 import org.openrewrite.maven.tree.MavenRepository;
@@ -19,6 +23,7 @@ import org.openrewrite.xml.tree.Xml;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.jar.JarOutputStream;
 
@@ -125,6 +130,64 @@ class AlignSwaggerAnnotationsTest {
         assertNoChanges(recipe, parse(ctx, dependencies(springdoc("3.2.1"))), ctx);
     }
 
+    @Test
+    void reloadsTheCompanyBomForSwaggerResilienceAndAvroInOneRun() throws IOException {
+        String oldCompany = "ua.aval.myraif";
+        String company = "ua.raiffeisen.myraif";
+        String bff = "myraif-bff-error-handling-lib";
+        String bom = "myraif-platform-dependencies";
+        String resilience = "io.github.resilience4j";
+        String boot3Integration = "resilience4j-spring-boot3";
+        publish("org.apache.avro", "avro", "1.12.1", "");
+        publish("org.apache.avro", "avro", "1.12.2", "");
+        publish(resilience, boot3Integration, "1", "");
+        publish(oldCompany, bff, "3", dependencies(dependency("org.apache.avro", "avro", "1.12.1", "")));
+        publish(company, bff, "4", dependencies(dependency("org.apache.avro", "avro", "1.12.2", "")
+                + dependency(SWAGGER, "swagger-core", CORE_VERSION, "")
+                + dependency(SWAGGER, "swagger-annotations-jakarta", "2.2.52", "")
+                + dependency(resilience, boot3Integration, "1", "")));
+        publish(company, "extra", "7", "");
+        publish(company, "legacy-only", "6", "");
+        publish(company, bom, "3", "<packaging>pom</packaging>" + "<dependencyManagement>"
+                + dependencies(dependency(company, "legacy-only", "6", "")) + "</dependencyManagement>");
+        publish(company, bom, "4.1.3-v.1", "<packaging>pom</packaging>"
+                + "<dependencyManagement>" + dependencies(dependency(company, bff, "4", "")) + "</dependencyManagement>");
+
+        var ctx = context();
+        String management = "<dependencyManagement>" + dependencies(dependency(company, bom, "3", "<type>pom</type><scope>import</scope>"))
+                + "</dependencyManagement>";
+        var files = new ArrayList<>(parse(ctx, management + dependencies(dependency(oldCompany, bff, "3", "")
+                + dependency(company, "extra", "7", "") + dependency(company, "legacy-only", null, ""))));
+        var app = JavaParser.fromJavaVersion().dependsOn("""
+                package org.springframework.boot.autoconfigure;
+                public @interface SpringBootApplication {}
+                """).build().parse(ctx, """
+                package example;
+                import org.springframework.boot.autoconfigure.SpringBootApplication;
+                @SpringBootApplication
+                class App {}
+                """).findFirst().orElseThrow();
+        files.add(app.withSourcePath(Path.of("app/src/main/java/example/App.java")));
+        var migration = new CompositeRecipe(List.of(new MigrateCompanyDependencies(), new AlignSwaggerAnnotations(),
+                new ExcludeDependency(resilience, boot3Integration, null),
+                new ConfigureAvroTrust(null, List.of("example.events"), true)));
+
+        var results = migration.run(new InMemoryLargeSourceSet(files), ctx).getChangeset().getAllResults();
+        var after = results.stream().map(result -> result.getAfter()).filter(file -> APP.equals(file.getSourcePath()))
+                .map(Xml.Document.class::cast).findFirst().orElseThrow();
+        assertEquals(company, direct(after, bff).getChildValue("groupId").orElseThrow());
+        assertTrue(direct(after, bff).getChild("version").isEmpty());
+        assertEquals("7", direct(after, "extra").getChildValue("version").orElseThrow());
+        assertEquals("6", direct(after, "legacy-only").getChildValue("version").orElseThrow());
+        assertResolvedAnnotations(after);
+        var model = after.getMarkers().findFirst(MavenResolutionResult.class).orElseThrow();
+        assertTrue(model.findDependencies(resilience, boot3Integration, Scope.Compile).isEmpty());
+        assertTrue(results.stream().anyMatch(result -> result.getBefore() == null && result.getAfter().getSourcePath()
+                .endsWith("example/config/AvroTrustInitializer.java")));
+        assertTrue(results.stream().anyMatch(result -> result.getBefore() == null && result.getAfter().getSourcePath()
+                .endsWith("META-INF/spring.factories")));
+    }
+
     private InMemoryExecutionContext context() {
         var ctx = new InMemoryExecutionContext(error -> { throw new AssertionError(error); });
         MavenExecutionContextView.view(ctx).setAddCentralRepository(false).setAddLocalRepository(false)
@@ -165,8 +228,9 @@ class AlignSwaggerAnnotationsTest {
     }
 
     private static String dependency(String group, String artifact, String version, String extra) {
-        return "<dependency><groupId>" + group + "</groupId><artifactId>" + artifact + "</artifactId><version>"
-                + version + "</version>" + extra + "</dependency>\n";
+        String versionTag = version == null ? "" : "<version>" + version + "</version>";
+        return "<dependency><groupId>" + group + "</groupId><artifactId>" + artifact + "</artifactId>"
+                + versionTag + extra + "</dependency>\n";
     }
 
     private static String dependencies(String entries) {

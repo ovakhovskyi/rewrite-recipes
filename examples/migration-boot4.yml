@@ -8,6 +8,9 @@ description: >-
   using Avro 1.12.2, and centralize versions of unmanaged Maven dependencies.
 recipeList:
   - org.openrewrite.java.migrate.UpgradeToJava25
+  # Prepare constructor arguments and dependency versions while the old Testcontainers names still match.
+  - org.openrewrite.java.testing.testcontainers.ExplicitContainerImages
+  - org.openrewrite.java.testing.testcontainers.Testcontainers2Dependencies
   - io.arconia.rewrite.spring.boot4.UpgradeSpringBoot_4_1
   # Arconia can add these starters during the Boot 4 upgrade.
   - org.openrewrite.maven.RemoveDependency:
@@ -19,6 +22,8 @@ recipeList:
   - org.openrewrite.java.spring.kafka.UpgradeSpringKafka_4_0
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateSpringOpenApiGenerator
   - org.openrewrite.java.testing.testcontainers.Testcontainers2Migration
+  - org.openrewrite.java.testing.testcontainers.ConvertToRawType:
+      fullyQualifiedTypeName: org.testcontainers.containers.ComposeContainer
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyDependencies
   - io.github.arazei.rewrite.recipes.migration.boot4.AlignSwaggerAnnotations
   - org.openrewrite.maven.ExcludeDependency:
@@ -27,6 +32,7 @@ recipeList:
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyJavaApi
   - io.github.arazei.rewrite.recipes.migration.boot4.RemoveLegacyClasses
   - io.github.arazei.rewrite.recipes.ConfigureAvroTrust:
+      afterPomMigrations: true
       trustedPackagePrefixes:
         - ua.raif
         - ua.raiffeisen

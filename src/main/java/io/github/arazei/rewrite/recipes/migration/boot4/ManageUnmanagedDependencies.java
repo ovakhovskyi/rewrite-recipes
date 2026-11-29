@@ -12,15 +12,12 @@ import org.openrewrite.maven.MavenDownloadingException;
 import org.openrewrite.maven.MavenDownloadingExceptions;
 import org.openrewrite.maven.MavenIsoVisitor;
 import org.openrewrite.maven.MavenTagInsertionComparator;
-import org.openrewrite.maven.internal.MavenPomDownloader;
-import org.openrewrite.maven.internal.RawPom;
 import org.openrewrite.maven.tree.MavenResolutionResult;
 import org.openrewrite.maven.tree.Pom;
 import org.openrewrite.maven.tree.ResolvedPom;
 import org.openrewrite.xml.AddToTagVisitor;
 import org.openrewrite.xml.tree.Xml;
 
-import java.io.ByteArrayInputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -78,7 +75,7 @@ public final class ManageUnmanagedDependencies extends ScanningRecipe<Map<Path, 
             @Override
             public Xml.Document visitDocument(Xml.Document document, ExecutionContext ctx) {
                 if (!waitingForMigrations(ctx)) {
-                    projectPoms.put(document.getSourcePath(), readPom(document, getResolutionResult()));
+                    projectPoms.put(document.getSourcePath(), MavenPomModels.read(document, getResolutionResult()));
                 }
                 return document;
             }
@@ -102,18 +99,17 @@ public final class ManageUnmanagedDependencies extends ScanningRecipe<Map<Path, 
                 }
 
                 MavenResolutionResult model = getResolutionResult();
-                Map<Path, Pom> reactor = new HashMap<>(model.getProjectPoms());
-                reactor.putAll(projectPoms);
+                Map<Path, Pom> reactor = MavenPomModels.reactor(model, projectPoms);
                 try {
-                    ResolvedPom pom = resolve(document, model, reactor, ctx);
+                    ResolvedPom pom = MavenPomModels.resolve(document, model, reactor, ctx);
                     Xml.Document updated = manageVersions(document, dependencies, pom, getCursor(), ctx);
                     if (updated == document) {
                         return document;
                     }
 
-                    var updatedModel = model.withPom(resolve(updated, model, reactor, ctx));
+                    var updatedModel = model.withPom(MavenPomModels.resolve(updated, model, reactor, ctx));
                     if (!model.getDependencies().isEmpty()) {
-                        updatedModel = updatedModel.resolveDependencies(downloader(model, reactor, ctx), ctx);
+                        updatedModel = updatedModel.resolveDependencies(MavenPomModels.downloader(model, reactor, ctx), ctx);
                     }
                     return updated.withMarkers(updated.getMarkers().setByType(updatedModel));
                 } catch (MavenDownloadingException | MavenDownloadingExceptions | UncheckedIOException e) {
@@ -126,26 +122,6 @@ public final class ManageUnmanagedDependencies extends ScanningRecipe<Map<Path, 
 
     private boolean waitingForMigrations(ExecutionContext ctx) {
         return Boolean.TRUE.equals(afterPomMigrations) && ctx.getCycle() == 1;
-    }
-
-    private static Pom readPom(Xml.Document document, MavenResolutionResult model) {
-        var raw = RawPom.parse(new ByteArrayInputStream(document.printAllAsBytes()), null)
-                .toPom(document.getSourcePath(), model.getPom().getRequested().getRepository());
-        var properties = new LinkedHashMap<>(raw.getProperties());
-        properties.putAll(model.getUserProperties());
-        return raw.withProperties(properties);
-    }
-
-    private static ResolvedPom resolve(Xml.Document document, MavenResolutionResult model, Map<Path, Pom> reactor,
-                                       ExecutionContext ctx) throws MavenDownloadingException {
-        Pom current = readPom(document, model);
-        reactor.put(document.getSourcePath(), current);
-        return current.resolve(model.getActiveProfiles(), downloader(model, reactor, ctx),
-                model.getPom().getInitialRepositories(), ctx);
-    }
-
-    private static MavenPomDownloader downloader(MavenResolutionResult model, Map<Path, Pom> reactor, ExecutionContext ctx) {
-        return new MavenPomDownloader(reactor, ctx, model.getMavenSettings(), model.getActiveProfiles());
     }
 
     private static Xml.Document manageVersions(Xml.Document document, Xml.Tag dependencies, ResolvedPom pom,
