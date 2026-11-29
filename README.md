@@ -42,13 +42,17 @@ mvn -s settings.xml -U \
   -Drewrite.exportDatatables=true
 ```
 
-Review `target/rewrite/rewrite.patch`, replace `:dryRun` with `:run`, then verify with `mvn -s settings.xml verify`. In the same invocation, the composite refreshes the Maven model for Swagger and Resilience4j, then checks the resulting compile and runtime classpaths for Avro 1.12.2 before registering package trust.
+Review `target/rewrite/rewrite.patch` and replace `:dryRun` with `:run` to apply it. If the service fails during the preliminary Maven build, invoke `:dryRunNoFork` to preview or `:runNoFork` to apply directly. These goals let OpenRewrite run before lifecycle-bound generation and compilation. After applying the migration, run `mvn -s settings.xml clean verify` to regenerate and compile the sources with the updated dependencies.
+
+In one invocation, the composite refreshes the Maven model for Swagger and Resilience4j, then checks the resulting compile and runtime classpaths for Avro 1.12.2 before registering package trust.
 
 The composite runs OpenRewrite's Spring Kafka 4 migration. It replaces fully qualified Spring Kafka class names such as `JsonSerializer` and `JsonDeserializer` with their `JacksonJson*` equivalents in Java code and in Spring Boot configuration values, including `json-producer.value-serializer` in `application.yml`.
 
 After Arconia's Boot upgrade, the composite removes the direct Maven dependencies `org.springframework.boot:spring-boot-starter-zipkin` and `org.springframework.boot:spring-boot-starter-zipkin-test` to avoid conflicts with OpenTelemetry.
 
 The composite uses the resolved Maven dependency tree to exclude `io.github.resilience4j:resilience4j-spring-boot3` from the direct dependencies that bring it in transitively. Verify the result with `mvn -s settings.xml dependency:tree -Dincludes=io.github.resilience4j:resilience4j-spring-boot3`. With Spring Cloud Circuit Breaker 5.0.x, the exclusion can prevent startup if the service relies on that module to provide beans such as `CircuitBreakerRegistry`. Ensure the service has compatible Resilience4j configuration and verify that it starts.
+
+`JUnit4to5Migration` converts JUnit 4 tests to Jupiter before the Testcontainers and Spring Boot upgrades change the test dependencies. If an earlier migration left JUnit 4 imports in a service that no longer resolves JUnit 4, temporarily add `junit:junit:4.13.2` in test scope before rerunning the composite. OpenRewrite uses it to resolve the old types and removes the direct dependency during the JUnit migration.
 
 The Testcontainers migration supplies image arguments and upgrades artifact coordinates before Arconia renames the old types. After OpenRewrite replaces `DockerComposeContainer` with `ComposeContainer`, the composite removes its type arguments and constructor diamond.
 

@@ -3,10 +3,12 @@ name: io.github.arazei.rewrite.recipes.UpgradeToJava25AndSpringBoot4
 displayName: Migrate to Java 25 and Spring Boot 4 with Avro trust
 description: >-
   Upgrade Maven services to Java 25 and Spring Boot 4.1.x, migrate Jackson, Spring Kafka, OpenAPI Generator,
-  Testcontainers, Swagger annotations, MyRaif dependencies and Java API types, and the company Dockerfile.
+  JUnit 4 tests, Testcontainers, Swagger annotations, MyRaif dependencies and Java API types, and the company Dockerfile.
   Remove the Zipkin starters, exclude transitive Resilience4j Boot 3 integration, configure package trust in modules
   using Avro 1.12.2, and centralize versions of unmanaged Maven dependencies.
 recipeList:
+  # Convert JUnit 4 tests before the Testcontainers and Boot upgrades change the test dependencies.
+  - org.openrewrite.java.testing.junit5.JUnit4to5Migration
   - org.openrewrite.java.migrate.UpgradeToJava25
   # Prepare constructor arguments and dependency versions while the old Testcontainers names still match.
   - org.openrewrite.java.testing.testcontainers.ExplicitContainerImages
