@@ -8,7 +8,7 @@ description: >-
   using Avro 1.12.2, and centralize versions of unmanaged Maven dependencies.
 recipeList:
   # Convert JUnit 4 tests before the Testcontainers and Boot upgrades change the test dependencies.
-  - org.openrewrite.java.testing.junit5.JUnit4to5Migration
+  - io.github.arazei.rewrite.recipes.migration.boot4.MigrateJUnit4Tests
   - org.openrewrite.java.migrate.UpgradeToJava25
   # Prepare constructor arguments and dependency versions while the old Testcontainers names still match.
   - org.openrewrite.java.testing.testcontainers.ExplicitContainerImages
@@ -45,6 +45,18 @@ recipeList:
   - io.github.arazei.rewrite.recipes.migration.boot4.ConfigureApplicationProperties
   - io.github.arazei.rewrite.recipes.migration.boot4.ManageUnmanagedDependencies:
       afterPomMigrations: true
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: io.github.arazei.rewrite.recipes.migration.boot4.MigrateJUnit4Tests
+displayName: Migrate JUnit 4 tests to Jupiter
+description: Convert legacy tests in Maven modules that resolve `junit:junit` on their test classpath.
+preconditions:
+  - org.openrewrite.java.dependencies.search.ModuleHasDependency:
+      groupIdPattern: junit
+      artifactIdPattern: junit
+      scope: test
+recipeList:
+  - org.openrewrite.java.testing.junit5.JUnit4to5Migration
 ---
 type: specs.openrewrite.org/v1beta/recipe
 name: io.github.arazei.rewrite.recipes.migration.boot4.MigrateSpringOpenApiGenerator
