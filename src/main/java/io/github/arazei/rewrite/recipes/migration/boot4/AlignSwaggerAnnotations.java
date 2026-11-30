@@ -5,17 +5,13 @@ import org.openrewrite.Recipe;
 import org.openrewrite.TreeVisitor;
 import org.openrewrite.maven.ExcludeDependency;
 import org.openrewrite.maven.MavenIsoVisitor;
-import org.openrewrite.maven.MavenTagInsertionComparator;
 import org.openrewrite.maven.RemoveDependency;
-import org.openrewrite.maven.internal.InsertDependencyComparator;
 import org.openrewrite.maven.tree.ResolvedDependency;
 import org.openrewrite.maven.tree.ResolvedPom;
 import org.openrewrite.maven.tree.Scope;
 import org.openrewrite.xml.AddToTagVisitor;
 import org.openrewrite.xml.ChangeTagValueVisitor;
 import org.openrewrite.xml.tree.Xml;
-
-import java.util.List;
 
 public final class AlignSwaggerAnnotations extends Recipe {
     private static final String GROUP = "io.swagger.core.v3";
@@ -74,7 +70,7 @@ public final class AlignSwaggerAnnotations extends Recipe {
                         .filter(tag -> "jar".equals(value(tag, "type", "jar", pom)) && "".equals(value(tag, "classifier", "", pom)))
                         .findFirst().orElse(null);
                 if (declaration == null) {
-                    addDependency(root, dependencies, version.equals(managedVersion) ? null : version, managedScope);
+                    addDependency(root, version.equals(managedVersion) ? null : version, managedScope);
                     maybeUpdateModel();
                     return;
                 }
@@ -93,19 +89,12 @@ public final class AlignSwaggerAnnotations extends Recipe {
                 }
             }
 
-            private void addDependency(Xml.Tag root, Xml.Tag dependencies, String version, Scope managedScope) {
+            private void addDependency(Xml.Tag root, String version, Scope managedScope) {
                 String versionTag = version == null ? "" : "<version>" + version + "</version>\n";
                 String scopeTag = managedScope == null || managedScope == Scope.Compile ? "" : "<scope>compile</scope>\n";
                 String declaration = "<dependency>\n<groupId>" + GROUP + "</groupId>\n<artifactId>" + ANNOTATIONS
                         + "</artifactId>\n" + versionTag + scopeTag + "</dependency>";
-                if (dependencies == null) {
-                    Xml.Tag section = Xml.Tag.build("<dependencies>\n" + declaration + "\n</dependencies>");
-                    doAfterVisit(new AddToTagVisitor<>(root, section, new MavenTagInsertionComparator(root.getContent())));
-                } else {
-                    Xml.Tag dependency = Xml.Tag.build(declaration);
-                    var comparator = new InsertDependencyComparator(dependencies.getContent() == null ? List.of() : dependencies.getContent(), dependency);
-                    doAfterVisit(new AddToTagVisitor<>(dependencies, dependency, comparator));
-                }
+                doAfterVisit(MavenPomModels.addDependency(root, declaration));
             }
 
             private void setValue(Xml.Tag dependency, String name, String value) {

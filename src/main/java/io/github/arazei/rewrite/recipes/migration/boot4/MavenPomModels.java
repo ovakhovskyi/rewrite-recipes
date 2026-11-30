@@ -2,17 +2,21 @@ package io.github.arazei.rewrite.recipes.migration.boot4;
 
 import org.openrewrite.ExecutionContext;
 import org.openrewrite.maven.MavenDownloadingException;
+import org.openrewrite.maven.MavenTagInsertionComparator;
+import org.openrewrite.maven.internal.InsertDependencyComparator;
 import org.openrewrite.maven.internal.MavenPomDownloader;
 import org.openrewrite.maven.internal.RawPom;
 import org.openrewrite.maven.tree.MavenResolutionResult;
 import org.openrewrite.maven.tree.Pom;
 import org.openrewrite.maven.tree.ResolvedPom;
+import org.openrewrite.xml.AddToTagVisitor;
 import org.openrewrite.xml.tree.Xml;
 
 import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 final class MavenPomModels {
@@ -46,5 +50,16 @@ final class MavenPomModels {
 
     static MavenPomDownloader downloader(MavenResolutionResult model, Map<Path, Pom> reactor, ExecutionContext ctx) {
         return new MavenPomDownloader(reactor, ctx, model.getMavenSettings(), model.getActiveProfiles());
+    }
+
+    static AddToTagVisitor<ExecutionContext> addDependency(Xml.Tag root, String declaration) {
+        Xml.Tag dependencies = root.getChild("dependencies").orElse(null);
+        if (dependencies == null) {
+            Xml.Tag section = Xml.Tag.build("<dependencies>\n" + declaration + "\n</dependencies>");
+            return new AddToTagVisitor<>(root, section, new MavenTagInsertionComparator(root.getContent()));
+        }
+        Xml.Tag dependency = Xml.Tag.build(declaration);
+        var comparator = new InsertDependencyComparator(dependencies.getContent() == null ? List.of() : dependencies.getContent(), dependency);
+        return new AddToTagVisitor<>(dependencies, dependency, comparator);
     }
 }

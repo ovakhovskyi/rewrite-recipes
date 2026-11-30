@@ -32,6 +32,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AlignSwaggerAnnotationsTest {
     private static final Path APP = Path.of("app/pom.xml");
+    private static final String SPRINGDOC = "org.springdoc";
+    private static final String SPRINGDOC_UI = "springdoc-openapi-starter-webmvc-ui";
+    private static final String SPRINGDOC_API = "springdoc-openapi-starter-webmvc-api";
     private static final String SWAGGER = "io.swagger.core.v3";
     private static final String CORE_VERSION = "3.0.2";
 
@@ -40,17 +43,20 @@ class AlignSwaggerAnnotationsTest {
 
     @BeforeEach
     void publishFixtures() throws IOException {
-        publish("org.springdoc", "springdoc-openapi-starter-webmvc-ui", "2.8.0", dependencies(
+        publish(SPRINGDOC, SPRINGDOC_UI, "2.8.0", dependencies(
                 dependency(SWAGGER, "swagger-core", "2.2.52", "")));
-        publish("org.springdoc", "springdoc-openapi-starter-webmvc-ui", "3.2.1", dependencies(
-                dependency("org.springdoc", "springdoc-openapi-starter-common", "3.2.1", "")));
-        publish("org.springdoc", "springdoc-openapi-starter-common", "3.2.1", dependencies(
+        publish(SPRINGDOC, SPRINGDOC_UI, "3.2.1", dependencies(dependency(SPRINGDOC, SPRINGDOC_API, "3.2.1", "")));
+        publish(SPRINGDOC, SPRINGDOC_API, "3.2.1", dependencies(
+                dependency(SPRINGDOC, "springdoc-openapi-starter-common", "3.2.1", "")));
+        publish(SPRINGDOC, "springdoc-openapi-starter-common", "3.2.1", dependencies(
                 dependency(SWAGGER, "swagger-core", CORE_VERSION, "")));
-        publish(SWAGGER, "swagger-core", CORE_VERSION, dependencies(dependency(SWAGGER, "swagger-annotations", CORE_VERSION, "")));
+        publish(SWAGGER, "swagger-core", CORE_VERSION, dependencies(dependency(SWAGGER, "swagger-annotations", CORE_VERSION, "")
+                + dependency(SWAGGER, "swagger-models", CORE_VERSION, "")));
         publish(SWAGGER, "swagger-core", "2.2.52", dependencies(dependency(SWAGGER, "swagger-annotations-jakarta", "2.2.52", "")));
         publish(SWAGGER, "swagger-annotations", CORE_VERSION, "");
         publish(SWAGGER, "swagger-annotations", "2.1.10", "");
         publish(SWAGGER, "swagger-annotations-jakarta", "2.2.52", "");
+        publish(SWAGGER, "swagger-models", CORE_VERSION, "");
         publish("io.confluent", "kafka-avro-serializer", "7.7.7", dependencies(
                 dependency("io.confluent", "kafka-schema-registry-client", "7.7.7", "")));
         publish("io.confluent", "kafka-schema-registry-client", "7.7.7", dependencies(
@@ -128,6 +134,67 @@ class AlignSwaggerAnnotationsTest {
         var recipe = new AlignSwaggerAnnotations();
         assertNoChanges(recipe, parse(ctx, dependencies(springdoc("2.8.0"))), ctx);
         assertNoChanges(recipe, parse(ctx, dependencies(springdoc("3.2.1"))), ctx);
+    }
+
+    @Test
+    void restoresSwaggerModelAndAnnotationJarsWhenTheNewBffStopsBringingSpringdoc() throws IOException {
+        String oldCompany = "ua.aval.myraif";
+        String company = "ua.raiffeisen.myraif";
+        String bff = "myraif-bff-error-handling-lib";
+        String bom = "myraif-platform-dependencies";
+        publish(oldCompany, bff, "3", dependencies(springdoc("2.8.0")));
+        publish(company, bff, "4", "");
+        publish(company, bom, "4.1.3-v.1", "<packaging>pom</packaging><dependencyManagement>"
+                + dependencies(dependency(company, bff, "4", "")) + "</dependencyManagement>");
+
+        var ctx = context();
+        var files = parse(ctx, openApiGenerator("<useSpringBoot4>true</useSpringBoot4>", "")
+                + dependencies(dependency(oldCompany, bff, "3", "")));
+        var migration = new CompositeRecipe(List.of(new MigrateCompanyDependencies(),
+                new RestoreSpringdocForOpenApi(), new AlignSwaggerAnnotations()));
+
+        Xml.Document after = rewriteApp(migration, files, ctx);
+        assertEquals(company, direct(after, bff).getChildValue("groupId").orElseThrow());
+        assertTrue(direct(after, bff).getChild("version").isEmpty());
+        assertEquals("3.2.1", direct(after, SPRINGDOC_UI).getChildValue("version").orElseThrow());
+        assertResolvedAnnotations(after);
+        var model = after.getMarkers().findFirst(MavenResolutionResult.class).orElseThrow();
+        assertEquals(CORE_VERSION, model.findDependencies(SWAGGER, "swagger-models", Scope.Compile).getFirst().getVersion());
+        assertNoChanges(migration, parseProject(ctx, Parser.Input.fromString(APP, after.printAll())), ctx);
+    }
+
+    @Test
+    void reusesManagedSpringdocAndPromotesAnExistingTestDependency() {
+        var ctx = context();
+        String app = openApiGenerator("<useSpringBoot4>true</useSpringBoot4>", "")
+                + "<dependencyManagement>" + dependencies(springdoc("3.2.1")) + "</dependencyManagement>"
+                + dependencies(dependency(SPRINGDOC, SPRINGDOC_UI, "2.8.0", "<scope>test</scope><optional>true</optional>"));
+        var recipe = new RestoreSpringdocForOpenApi();
+
+        Xml.Document after = rewriteApp(recipe, parse(ctx, app), ctx);
+        var starter = direct(after, SPRINGDOC_UI);
+        assertTrue(starter.getChild("version").isEmpty());
+        assertEquals("compile", starter.getChildValue("scope").orElseThrow());
+        assertEquals("true", starter.getChildValue("optional").orElseThrow());
+        assertResolvedAnnotations(after);
+        assertNoChanges(recipe, parseProject(ctx, Parser.Input.fromString(APP, after.printAll())), ctx);
+    }
+
+    @Test
+    void usesExecutionOptionsForApiOnlyAndSkipsOtherGeneratorConfigurations() {
+        var ctx = context();
+        var recipe = new RestoreSpringdocForOpenApi();
+        String boot4 = "<useSpringBoot4>true</useSpringBoot4>";
+        Xml.Document after = rewriteApp(recipe, parse(ctx, openApiGenerator("", boot4 + "<useSwaggerUI>false</useSwaggerUI>")), ctx);
+        assertEquals("3.2.1", direct(after, SPRINGDOC_API).getChildValue("version").orElseThrow());
+        assertTrue(directDependencies(after, SPRINGDOC_UI).isEmpty());
+        assertResolvedAnnotations(after);
+
+        for (String options : List.of("<documentationProvider>none</documentationProvider>", "<reactive>true</reactive>",
+                "<library>spring-cloud</library>", "<useSpringBoot4>false</useSpringBoot4>")) {
+            assertNoChanges(recipe, parse(ctx, openApiGenerator(boot4, options)), ctx);
+        }
+        assertNoChanges(recipe, parse(ctx, openApiGenerator(boot4, "") + dependencies(springdoc("3.2.1"))), ctx);
     }
 
     @Test
@@ -224,7 +291,32 @@ class AlignSwaggerAnnotationsTest {
     }
 
     private static String springdoc(String version) {
-        return dependency("org.springdoc", "springdoc-openapi-starter-webmvc-ui", version, "");
+        return dependency(SPRINGDOC, SPRINGDOC_UI, version, "");
+    }
+
+    private static String openApiGenerator(String pluginOptions, String executionOptions) {
+        return """
+                <build>
+                    <plugins>
+                        <plugin>
+                            <groupId>org.openapitools</groupId>
+                            <artifactId>openapi-generator-maven-plugin</artifactId>
+                            <version>7.28.0</version>
+                            <configuration>
+                                <generatorName>spring</generatorName>
+                                <configOptions>%s</configOptions>
+                            </configuration>
+                            <executions>
+                                <execution>
+                                    <id>generate</id>
+                                    <goals><goal>generate</goal></goals>
+                                    <configuration><configOptions>%s</configOptions></configuration>
+                                </execution>
+                            </executions>
+                        </plugin>
+                    </plugins>
+                </build>
+                """.formatted(pluginOptions, executionOptions);
     }
 
     private static String dependency(String group, String artifact, String version, String extra) {
