@@ -28,12 +28,16 @@ recipeList:
       fullyQualifiedTypeName: org.testcontainers.containers.ComposeContainer
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyDependencies
   - io.github.arazei.rewrite.recipes.migration.boot4.RestoreSpringdocForOpenApi
-  - io.github.arazei.rewrite.recipes.migration.boot4.AlignSwaggerAnnotations
+  # Springdoc and the platform BOM establish the Swagger 3 artifacts and versions.
+  - io.github.arazei.rewrite.recipes.migration.boot4.MigrateSwaggerDependencies
   - org.openrewrite.maven.ExcludeDependency:
       groupId: io.github.resilience4j
       artifactId: resilience4j-spring-boot3
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyJavaApi
   - io.github.arazei.rewrite.recipes.migration.boot4.RemoveLegacyClasses
+  # Inspect the migrated main sources before the final version management step.
+  - io.github.arazei.rewrite.recipes.migration.boot4.DeclareHttpClientsApiDependencies:
+      afterPomMigrations: true
   - io.github.arazei.rewrite.recipes.ConfigureAvroTrust:
       afterPomMigrations: true
       trustedPackagePrefixes:

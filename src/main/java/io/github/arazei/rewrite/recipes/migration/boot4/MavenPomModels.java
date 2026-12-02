@@ -2,22 +2,26 @@ package io.github.arazei.rewrite.recipes.migration.boot4;
 
 import org.openrewrite.ExecutionContext;
 import org.openrewrite.maven.MavenDownloadingException;
+import org.openrewrite.maven.MavenDownloadingExceptions;
 import org.openrewrite.maven.MavenTagInsertionComparator;
 import org.openrewrite.maven.internal.InsertDependencyComparator;
 import org.openrewrite.maven.internal.MavenPomDownloader;
 import org.openrewrite.maven.internal.RawPom;
 import org.openrewrite.maven.tree.MavenResolutionResult;
 import org.openrewrite.maven.tree.Pom;
+import org.openrewrite.maven.tree.Profile;
 import org.openrewrite.maven.tree.ResolvedPom;
 import org.openrewrite.xml.AddToTagVisitor;
 import org.openrewrite.xml.tree.Xml;
 
 import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 final class MavenPomModels {
     private MavenPomModels() {
@@ -48,8 +52,36 @@ final class MavenPomModels {
         return previous.resolve(ctx, downloader(model, reactor, ctx));
     }
 
+    static Xml.Document refresh(Xml.Document document, Map<Path, Pom> reactor, ExecutionContext ctx)
+            throws MavenDownloadingException, MavenDownloadingExceptions {
+        var model = document.getMarkers().findFirst(MavenResolutionResult.class).orElseThrow();
+        var refreshed = model.withPom(resolve(document, model, reactor, ctx))
+                .resolveDependencies(downloader(model, reactor, ctx), ctx);
+        return document.withMarkers(document.getMarkers().setByType(refreshed));
+    }
+
     static MavenPomDownloader downloader(MavenResolutionResult model, Map<Path, Pom> reactor, ExecutionContext ctx) {
         return new MavenPomDownloader(reactor, ctx, model.getMavenSettings(), model.getActiveProfiles());
+    }
+
+    static List<Xml.Tag> directDependencies(Xml.Document document, MavenResolutionResult model) {
+        var profiles = model.getPom().getRequested().getProfiles();
+        var active = profiles.stream().filter(profile -> profile.isActive(model.getActiveProfiles()))
+                .map(Profile::getId).collect(Collectors.toSet());
+        if (active.isEmpty()) {
+            profiles.stream().filter(profile -> profile.getActivation() != null
+                            && Boolean.TRUE.equals(profile.getActivation().getActiveByDefault()))
+                    .map(Profile::getId).forEach(active::add);
+        }
+
+        var dependencies = new ArrayList<Xml.Tag>();
+        document.getRoot().getChild("profiles").stream().flatMap(tag -> tag.getChildren("profile").stream())
+                .filter(profile -> active.contains(profile.getChildValue("id").orElse("")))
+                .flatMap(profile -> profile.getChild("dependencies").stream())
+                .forEach(section -> dependencies.addAll(section.getChildren("dependency")));
+        document.getRoot().getChild("dependencies")
+                .ifPresent(section -> dependencies.addAll(section.getChildren("dependency")));
+        return dependencies;
     }
 
     static AddToTagVisitor<ExecutionContext> addDependency(Xml.Tag root, String declaration) {
