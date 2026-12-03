@@ -27,6 +27,8 @@ recipeList:
   - org.openrewrite.java.testing.testcontainers.ConvertToRawType:
       fullyQualifiedTypeName: org.testcontainers.containers.ComposeContainer
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyDependencies
+  # Let the JSpecify cleanup see Spring's converted annotations and the updated Maven model.
+  - org.openrewrite.java.jspecify.MigrateFromJetbrainsAnnotations
   - io.github.arazei.rewrite.recipes.migration.boot4.UpgradeApacheAvro
   - io.github.arazei.rewrite.recipes.migration.boot4.RestoreSpringdocForOpenApi
   # Springdoc and the platform BOM establish the Swagger 3 artifacts and versions.

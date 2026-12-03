@@ -1,0 +1,7 @@
+mvn -U org.openrewrite.maven:rewrite-maven-plugin:6.46.1:runNoFork \
+  '-Drewrite.recipeArtifactCoordinates=org.openrewrite.recipe:rewrite-migrate-java:RELEASE,io.arconia.migrations:rewrite-spring:RELEASE,org.openrewrite.recipe:rewrite-spring:RELEASE,org.openrewrite.recipe:rewrite-testing-frameworks:RELEASE,io.github.arazei:rewrite-recipes:0.0.2' \
+  -Drewrite.activeRecipes=io.github.arazei.rewrite.recipes.UpgradeToJava25AndSpringBoot4 \
+  '-Drewrite.configLocation=/home/arazei/IdeaProjects/openrewrite/examples/migration-boot4.yml' \
+  '-Drewrite.additionalPlainTextMasks=**/Dockerfile' \
+  -Drewrite.failOnInvalidActiveRecipes=true \
+  -Drewrite.exportDatatables=true
