@@ -4,8 +4,8 @@ displayName: Migrate to Java 25 and Spring Boot 4 with Avro trust
 description: >-
   Upgrade Maven services to Java 25 and Spring Boot 4.1.x, migrate Jackson, Spring Kafka, OpenAPI Generator,
   JUnit 4 tests, Testcontainers, Springdoc and Swagger, MyRaif dependencies and Java API types, and the company Dockerfile.
-  Remove the Zipkin starters, exclude transitive Resilience4j Boot 3 integration, configure package trust in modules
-  using Avro 1.12.2, and centralize versions of unmanaged Maven dependencies.
+  Remove the Zipkin starters, exclude transitive Resilience4j Boot 3 integration, upgrade Apache Avro and its Maven
+  plugin to 1.12.2, configure Avro package trust, and centralize versions of unmanaged Maven dependencies.
 recipeList:
   # Convert JUnit 4 tests before the Testcontainers and Boot upgrades change the test dependencies.
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateJUnit4Tests
@@ -27,6 +27,7 @@ recipeList:
   - org.openrewrite.java.testing.testcontainers.ConvertToRawType:
       fullyQualifiedTypeName: org.testcontainers.containers.ComposeContainer
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyDependencies
+  - io.github.arazei.rewrite.recipes.migration.boot4.UpgradeApacheAvro
   - io.github.arazei.rewrite.recipes.migration.boot4.RestoreSpringdocForOpenApi
   # Springdoc and the platform BOM establish the Swagger 3 artifacts and versions.
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateSwaggerDependencies
@@ -74,6 +75,20 @@ recipeList:
       artifactId: openapi-generator-maven-plugin
       newVersion: 7.28.0
   - org.openrewrite.java.spring.boot4.MigrateOpenApiGeneratorToSpringBoot4
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: io.github.arazei.rewrite.recipes.migration.boot4.UpgradeApacheAvro
+displayName: Upgrade Apache Avro to 1.12.2
+description: Upgrade the Apache Avro Maven dependency and code generation plugin to 1.12.2.
+recipeList:
+  - org.openrewrite.maven.UpgradeDependencyVersion:
+      groupId: org.apache.avro
+      artifactId: avro
+      newVersion: "1.12.2"
+  - org.openrewrite.maven.UpgradePluginVersion:
+      groupId: org.apache.avro
+      artifactId: avro-maven-plugin
+      newVersion: "1.12.2"
 ---
 type: specs.openrewrite.org/v1beta/recipe
 name: io.github.arazei.rewrite.recipes.migration.boot4.RemoveLegacySwaggerCore

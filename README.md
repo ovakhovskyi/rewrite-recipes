@@ -44,7 +44,7 @@ mvn -s settings.xml -U \
 
 Review `target/rewrite/rewrite.patch` and replace `:dryRun` with `:run` to apply it. If the service fails during the preliminary Maven build, invoke `:dryRunNoFork` to preview or `:runNoFork` to apply directly. These goals let OpenRewrite run before lifecycle-bound generation and compilation. After applying the migration, run `mvn -s settings.xml clean verify` to regenerate and compile the sources with the updated dependencies.
 
-In one invocation, the composite migrates Jackson and the platform BOM, restores Springdoc, and reconciles the Swagger classpath. The next cycle inspects the migrated starter sources before centralizing unmanaged dependency versions. The composite also excludes the legacy Resilience4j integration and checks the resulting compile and runtime classpaths for Avro 1.12.2 before registering package trust.
+In one invocation, the composite migrates Jackson and the platform BOM, restores Springdoc, and reconciles the Swagger classpath. `UpgradeApacheAvro` updates matching Maven declarations for `org.apache.avro:avro` and `org.apache.avro:avro-maven-plugin` to `1.12.2` after the MyRaif BOM migration. The next cycle inspects the migrated starter sources before centralizing unmanaged dependency versions. The composite also excludes the legacy Resilience4j integration and checks the resulting compile and runtime classpaths for Avro 1.12.2 before registering package trust.
 
 The composite runs OpenRewrite's Spring Kafka 4 migration. It replaces fully qualified Spring Kafka class names such as `JsonSerializer` and `JsonDeserializer` with their `JacksonJson*` equivalents in Java code and in Spring Boot configuration values, including `json-producer.value-serializer` in `application.yml`.
 
