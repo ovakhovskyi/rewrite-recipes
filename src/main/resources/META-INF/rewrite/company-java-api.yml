@@ -1,11 +1,20 @@
 type: specs.openrewrite.org/v1beta/recipe
 name: io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyJavaApi
 displayName: Migrate MyRaif Java API types
-description: Update Java references to MyRaif error and security types moved to the common API for Spring Boot 4.
+description: Update Java references to MyRaif error and security types renamed or moved for Spring Boot 4.
 recipeList:
   - org.openrewrite.java.ChangeType:
       oldFullyQualifiedTypeName: ua.aval.myraif.error.code.ErrorCode
       newFullyQualifiedTypeName: ua.raiffeisen.myraif.common.api.error.ErrorCode
+      ignoreDefinition: true
+  # The legacy security enum's getKey() returned its constant name.
+  - org.openrewrite.java.ChangeMethodName:
+      methodPattern: ua.aval.myraiff.security.exception.ErrorCode getKey()
+      newMethodName: name
+      ignoreDefinition: true
+  - org.openrewrite.java.ChangeType:
+      oldFullyQualifiedTypeName: ua.aval.myraiff.security.exception.ErrorCode
+      newFullyQualifiedTypeName: ua.aval.myraiff.security.exception.SecurityErrorCode
       ignoreDefinition: true
   - org.openrewrite.java.ChangeType:
       oldFullyQualifiedTypeName: ua.aval.myraif.error.exception.MyRaifException

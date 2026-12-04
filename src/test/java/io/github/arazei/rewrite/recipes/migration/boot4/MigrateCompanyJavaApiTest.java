@@ -58,6 +58,31 @@ class MigrateCompanyJavaApiTest {
     }
 
     @Test
+    void migratesSecurityErrorCodeInTokenValidator() {
+        assertRewrite("""
+                package example;
+
+                import ua.aval.myraiff.security.exception.ErrorCode;
+
+                class TokenExpirationValidator {
+                    String invalidTokenKey() {
+                        return ErrorCode.INVALID_TOKEN_FORMAT.getKey();
+                    }
+                }
+                """, """
+                package example;
+
+                import ua.aval.myraiff.security.exception.SecurityErrorCode;
+
+                class TokenExpirationValidator {
+                    String invalidTokenKey() {
+                        return SecurityErrorCode.INVALID_TOKEN_FORMAT.name();
+                    }
+                }
+                """, "src/main/java/example/TokenExpirationValidator.java");
+    }
+
+    @Test
     void renamesFeignExceptionInTestSources() {
         assertRewrite("""
                 package example;
@@ -121,6 +146,16 @@ class MigrateCompanyJavaApiTest {
                 exception("ua.aval.myraif.error.exception", "RaiffeisenFeignException"),
                 "package ua.aval.myraiff.security.context; public class CurrentUserContext {}",
                 "package ua.aval.myraiff.security.context; public class DeviceFingerprint {}",
+                """
+                package ua.aval.myraiff.security.exception;
+                public enum ErrorCode {
+                    INVALID_TOKEN_FORMAT;
+                    public String getKey() {
+                        return name();
+                    }
+                }
+                """,
+                "package ua.aval.myraiff.security.exception; public enum SecurityErrorCode { INVALID_TOKEN_FORMAT }",
                 "package ua.raiffeisen.myraif.common.api.error; public enum ErrorCode { INVALID }",
                 "package ua.raiffeisen.myraif.common.api.exception; public class MyRaifException extends RuntimeException {}",
                 exception("ua.raiffeisen.myraif.common.api.exception", "WrapperFeignException"),
