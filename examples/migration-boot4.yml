@@ -68,8 +68,8 @@ recipeList:
 ---
 type: specs.openrewrite.org/v1beta/recipe
 name: io.github.arazei.rewrite.recipes.migration.boot4.MigrateSpringOpenApiGenerator
-displayName: Migrate OpenAPI Generator to Spring Boot 4 and Jackson 3
-description: Upgrade the Maven plugin and enable Spring Boot 4 and Jackson 3 for the `spring` generator.
+displayName: Migrate OpenAPI Generator to Spring Boot 4, Jackson 3, and JSpecify
+description: Upgrade the Maven plugin and enable Spring Boot 4, Jackson 3, and JSpecify for the `spring` generator.
 recipeList:
   # The upstream recipe targets 7.16.x. The spring generator needs a later release for these flags and JsonNullable.
   - org.openrewrite.maven.UpgradePluginVersion:
@@ -77,6 +77,7 @@ recipeList:
       artifactId: openapi-generator-maven-plugin
       newVersion: 7.28.0
   - org.openrewrite.java.spring.boot4.MigrateOpenApiGeneratorToSpringBoot4
+  - io.github.arazei.rewrite.recipes.migration.boot4.EnableSpringOpenApiJspecify
 ---
 type: specs.openrewrite.org/v1beta/recipe
 name: io.github.arazei.rewrite.recipes.migration.boot4.UpgradeApacheAvro

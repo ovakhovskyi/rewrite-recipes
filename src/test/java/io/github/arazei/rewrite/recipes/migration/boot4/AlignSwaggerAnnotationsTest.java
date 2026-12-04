@@ -224,7 +224,8 @@ class AlignSwaggerAnnotationsTest {
         publish("example", "first-legacy-swagger", "1", dependencies(oldCore));
         publish("example", "second-legacy-swagger", "1", dependencies(oldCore));
         var ctx = context();
-        var recipe = new CompositeRecipe(List.of(new RestoreSpringdocForOpenApi(), new MigrateSwaggerDependencies()));
+        var recipe = new CompositeRecipe(List.of(new EnableSpringOpenApiJspecify(), new RestoreSpringdocForOpenApi(),
+                new MigrateSwaggerDependencies()));
         var before = parse(ctx, openApiGenerator("<useSpringBoot4>true</useSpringBoot4>", "") + dependencies(oldCore
                 + dependency(SWAGGER, "swagger-models-jakarta", LEGACY_VERSION, "")
                 + dependency("example", "first-legacy-swagger", "1", "")
@@ -232,6 +233,7 @@ class AlignSwaggerAnnotationsTest {
 
         Xml.Document after = rewriteApp(recipe, before, ctx);
 
+        assertTrue(after.printAll().contains("<useJspecify>true</useJspecify>"));
         assertEquals("3.2.1", direct(after, SPRINGDOC_UI).getChildValue("version").orElseThrow());
         for (String artifact : List.of("swagger-core", "swagger-models", "swagger-annotations")) {
             assertEquals(CORE_VERSION, resolution(after).findDependencies(SWAGGER, artifact, Scope.Compile).getFirst().getVersion());
@@ -244,6 +246,28 @@ class AlignSwaggerAnnotationsTest {
             assertEquals("swagger-core-jakarta", exclusions.getChildren("exclusion").getFirst()
                     .getChildValue("artifactId").orElseThrow());
         }
+        assertNoChanges(recipe, parseProject(ctx, Parser.Input.fromString(APP, after.printAll())), ctx);
+    }
+
+    @Test
+    void enablesJspecifyWithoutMaskingInheritedSpringdocSettings() throws IOException {
+        publish("example", "openapi-parent", "1", "<packaging>pom</packaging>\n" + openApiGenerator("", """
+                <useSpringBoot4>true</useSpringBoot4>
+                <useSwaggerUI>false</useSwaggerUI>
+                """));
+        var ctx = context();
+        var recipe = new CompositeRecipe(List.of(new EnableSpringOpenApiJspecify(), new RestoreSpringdocForOpenApi()));
+        var before = parse(ctx, """
+                <parent>
+                    <groupId>example</groupId><artifactId>openapi-parent</artifactId><version>1</version><relativePath/>
+                </parent>
+                """);
+
+        var after = rewriteApp(recipe, before, ctx);
+
+        assertTrue(after.printAll().contains("<useJspecify>true</useJspecify>"));
+        assertEquals("3.2.1", direct(after, SPRINGDOC_API).getChildValue("version").orElseThrow());
+        assertTrue(directDependencies(after, SPRINGDOC_UI).isEmpty());
         assertNoChanges(recipe, parseProject(ctx, Parser.Input.fromString(APP, after.printAll())), ctx);
     }
 

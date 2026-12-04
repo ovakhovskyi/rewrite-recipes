@@ -91,6 +91,8 @@ The final Maven step, `io.github.arazei.rewrite.recipes.migration.boot4.ManageUn
 
 `MigrateSpringOpenApiGenerator` also runs on its own. It upgrades `openapi-generator-maven-plugin` to `7.28.0` when the declared version is older, reusing the version property when it is declared in the same POM. It enables `useSpringBoot4` and `useJackson3` for `spring` configurations. Generator `7.20.0` introduced those options, and `7.22.0` allowed them together with `openApiNullable`. [OpenAPI Generator 7.20.0 source](https://github.com/OpenAPITools/openapi-generator/blob/v7.20.0/modules/openapi-generator/src/main/java/org/openapitools/codegen/languages/SpringCodegen.java) · [Support for `openApiNullable` with Jackson 3](https://github.com/OpenAPITools/openapi-generator/pull/23331)
 
+When Maven resolves OpenAPI Generator `7.28.0` or later, the same recipe adds `useJspecify=true` to Spring generation if `configOptions` does not already specify it. An inherited setting or a Maven property reference also takes precedence. [OpenAPI Generator Spring configuration](https://openapi-generator.tech/docs/generators/spring/)
+
 From the service root, preview the generator change with Maven and the service's usual settings file.
 
 ```bash

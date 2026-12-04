@@ -1,9 +1,9 @@
 package io.github.arazei.rewrite.recipes.migration.boot4;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import org.openrewrite.ExecutionContext;
 import org.openrewrite.ScanningRecipe;
 import org.openrewrite.TreeVisitor;
+import org.openrewrite.maven.MavenDownloadingException;
 import org.openrewrite.maven.MavenIsoVisitor;
 import org.openrewrite.maven.tree.MavenResolutionResult;
 import org.openrewrite.maven.tree.ResolvedPom;
@@ -61,7 +61,18 @@ public final class RestoreSpringdocForOpenApi extends ScanningRecipe<Map<Path, S
             public Xml.Document visitDocument(Xml.Document document, ExecutionContext ctx) {
                 var model = getResolutionResult();
                 var pom = model.getPom();
-                String generatedStarter = generatedStarter(pom);
+                if (!OpenApiGeneratorConfiguration.hasPlugin(pom, pom.getRequested())) {
+                    return document;
+                }
+                String generatedStarter;
+                try {
+                    var reactor = model.getProjectPoms();
+                    var current = MavenPomModels.resolve(document, model, reactor, ctx);
+                    var generator = OpenApiGeneratorConfiguration.read(current, MavenPomModels.downloader(model, reactor, ctx));
+                    generatedStarter = generatedStarter(generator);
+                } catch (MavenDownloadingException e) {
+                    return e.warn(document);
+                }
                 if (generatedStarter == null) {
                     return document;
                 }
@@ -119,50 +130,22 @@ public final class RestoreSpringdocForOpenApi extends ScanningRecipe<Map<Path, S
         };
     }
 
-    private static String generatedStarter(ResolvedPom pom) {
-        var generator = pom.getPlugins().stream()
-                .filter(plugin -> "org.openapitools".equals(plugin.getGroupId())
-                        && "openapi-generator-maven-plugin".equals(plugin.getArtifactId()))
-                .findFirst().orElse(null);
-        if (generator == null) {
-            return null;
-        }
-
-        JsonNode configuration = generator.getConfiguration();
-        if (generator.getExecutions().isEmpty()) {
-            return generatedStarter(pom, configuration, null);
-        }
-        var starters = generator.getExecutions().stream()
-                .filter(execution -> execution.getGoals() != null && execution.getGoals().contains("generate"))
-                .filter(execution -> !"none".equals(execution.getPhase()))
-                .map(execution -> generatedStarter(pom, configuration, execution.getConfiguration()))
+    private static String generatedStarter(OpenApiGeneratorConfiguration generator) {
+        var starters = generator.generations().stream().map(RestoreSpringdocForOpenApi::generatedStarter)
                 .filter(Objects::nonNull).toList();
         return starters.contains(MVC_UI) ? MVC_UI : starters.stream().findFirst().orElse(null);
     }
 
-    private static String generatedStarter(ResolvedPom pom, JsonNode configuration, JsonNode execution) {
-        if (!"spring".equals(option(pom, configuration, execution, "generatorName", null))
-                || !"spring-boot".equals(option(pom, configuration, execution, "library", "spring-boot"))
-                || !"true".equalsIgnoreCase(option(pom, configuration, execution, "useSpringBoot4", "false"))
-                || !"springdoc".equals(option(pom, configuration, execution, "documentationProvider", "springdoc"))
-                || "true".equalsIgnoreCase(option(pom, configuration, execution, "reactive", "false"))
-                || "true".equalsIgnoreCase(option(pom, configuration, execution, "skip", "false"))) {
+    private static String generatedStarter(OpenApiGeneratorConfiguration.Generation generation) {
+        if (!"spring".equals(generation.value("generatorName", null))
+                || !"spring-boot".equals(generation.value("library", "spring-boot"))
+                || !"true".equalsIgnoreCase(generation.value("useSpringBoot4", "false"))
+                || !"springdoc".equals(generation.value("documentationProvider", "springdoc"))
+                || "true".equalsIgnoreCase(generation.value("reactive", "false"))
+                || "true".equalsIgnoreCase(generation.value("skip", "false"))) {
             return null;
         }
-        return "false".equalsIgnoreCase(option(pom, configuration, execution, "useSwaggerUI", "true")) ? MVC_API : MVC_UI;
-    }
-
-    private static String option(ResolvedPom pom, JsonNode configuration, JsonNode execution, String name, String fallback) {
-        String value = configurationValue(execution, name);
-        if (value == null) {
-            value = configurationValue(configuration, name);
-        }
-        return value == null ? fallback : pom.getValue(value.strip());
-    }
-
-    private static String configurationValue(JsonNode configuration, String name) {
-        return configuration == null ? null
-                : configuration.path("configOptions").path(name).asText(configuration.path(name).asText(null));
+        return "false".equalsIgnoreCase(generation.value("useSwaggerUI", "true")) ? MVC_API : MVC_UI;
     }
 
     private static Xml.Tag directStarter(Xml.Tag root, ResolvedPom pom) {
