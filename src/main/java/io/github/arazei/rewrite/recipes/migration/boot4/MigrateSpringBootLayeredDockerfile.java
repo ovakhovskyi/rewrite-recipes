@@ -25,12 +25,14 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
     private static final Pattern EXTRACT = Pattern.compile("(?i:^[ \\t]*RUN)[ \\t]+(java[ \\t]+-Djarmode=layertools[ \\t]+-jar[ \\t]+app\\.jar[ \\t]+extract)[ \\t]*");
     private static final Pattern TOOLS_EXTRACT = Pattern.compile("(?i:^[ \\t]*RUN)[ \\t]+java[ \\t]+-Djarmode=tools[ \\t]+-jar[ \\t]+" +
             "([\\w.-]+\\.jar)[ \\t]+extract[ \\t]+--layers[ \\t]+--destination[ \\t]+([\\w-][\\w.-]*)/?[ \\t]*");
-    private static final Pattern LAYER_COPY = Pattern.compile("(?i:^[ \\t]*COPY)[ \\t]+--from=([\\w.-]+)[ \\t]+(/app/)(dependencies|spring-boot-loader|snapshot-dependencies|application)/[ \\t]+\\./[ \\t]*");
-    private static final Pattern STANDARD_LAYER_COPY = Pattern.compile("(?i:^[ \\t]*COPY)[ \\t]+--from=([\\w.-]+)[ \\t]+" +
-            "(/app/(?:[\\w.-]+/)?)(dependencies|spring-boot-loader|snapshot-dependencies|application)/[ \\t]+\\./[ \\t]*");
+    private static final String LAYER = "(dependencies|spring-boot-loader|snapshot-dependencies|application)";
+    private static final String ABSOLUTE_DIRECTORY = "/(?:[\\w.-]+/)*[\\w.-]*";
+    private static final Pattern LAYER_COPY = Pattern.compile("(?i:^[ \\t]*COPY)[ \\t]+--from=([\\w.-]+)[ \\t]+" +
+            "(/(?:[^\\s\"/]+/)*)" + LAYER + "/[ \\t]+(\\./|" + ABSOLUTE_DIRECTORY + ")[ \\t]*");
     private static final Pattern COPY_FROM = Pattern.compile("(?i:^[ \\t]*COPY\\b).*?--from=([\\w.-]+)(?=\\s)", Pattern.DOTALL);
-    private static final Pattern OLD_LAYER_PATH = Pattern.compile("/app/(?:dependencies|spring-boot-loader|snapshot-dependencies|application)(?=/|[\"\\s]|$)");
+    private static final Pattern DIRECTORY_ARGUMENT = Pattern.compile("/\\$\\{([a-zA-Z_]\\w*)}/((?:[\\w.-]+/)*)");
     private static final Pattern WORKDIR = Pattern.compile("(?i)^[ \\t]*WORKDIR[ \\t]+");
+    private static final Pattern WORKDIR_VALUE = Pattern.compile(WORKDIR.pattern() + "(" + ABSOLUTE_DIRECTORY + ")[ \\t]*");
     private static final Pattern ENTRYPOINT = Pattern.compile("(?i)^[ \\t]*ENTRYPOINT[ \\t]+");
 
     @Override
@@ -79,28 +81,38 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
             if (builder.alias() == null || stages.stream().filter(s -> builder.alias().equalsIgnoreCase(s.alias())).count() != 1) {
                 continue;
             }
+            WorkingDirectory builderDirectory = workingDirectory(builder);
+            if (builderDirectory == null) {
+                continue;
+            }
             Edit jar = singleEdit(builder, JAR_COPY, "application.jar");
             Edit extract = singleEdit(builder, EXTRACT,
                     "java -Djarmode=tools -jar application.jar extract --layers --destination extracted");
-            if (jar == null || extract == null || jar.start() >= extract.start() || !usesAppWorkdir(builder, jar.start())) {
-                edits.addAll(toolsEntrypoints(builder, stages.subList(i + 1, stages.size())));
+            List<Stage> runtimes = stages.subList(i + 1, stages.size());
+            if (jar == null || extract == null || jar.start() >= extract.start() || builderDirectory.start() >= jar.start()) {
+                edits.addAll(toolsEntrypoints(builder, builderDirectory, runtimes));
                 continue;
             }
 
+            Pattern oldLayerPath = Pattern.compile("(?:" + Pattern.quote(builderDirectory.path()) + "|/\\$[^\\s\"/]+/(?:[^\\s\"/]+/)*)" +
+                    LAYER + "(?=/|[\"\\s]|$)");
             List<Edit> consumers = new ArrayList<>();
             boolean complete = true;
-            for (Stage runtime : stages.subList(i + 1, stages.size())) {
+            for (Stage runtime : runtimes) {
+                WorkingDirectory runtimeDirectory = workingDirectory(runtime);
                 List<Edit> layerCopies = new ArrayList<>();
                 Set<String> layers = new HashSet<>();
                 for (var instruction : runtime.body()) {
                     Matcher copy = LAYER_COPY.matcher(instruction.text());
-                    if (copy.matches() && builder.alias().equalsIgnoreCase(copy.group(1))) {
+                    if (copy.matches() && builder.alias().equalsIgnoreCase(copy.group(1)) &&
+                            builderDirectory.path().equals(resolveCopyDirectory(runtime, instruction.start(), copy.group(2))) &&
+                            runtimeDirectory != null && runtimeDirectory.isCopyDestination(copy.group(4), instruction.start())) {
                         layers.add(copy.group(3));
-                        layerCopies.add(edit(instruction, copy, 2, "/app/extracted/"));
+                        layerCopies.add(edit(instruction, copy, 2, copy.group(2) + "extracted/"));
                     } else {
                         Matcher from = COPY_FROM.matcher(instruction.text());
                         if (from.find() && builder.alias().equalsIgnoreCase(from.group(1)) &&
-                                OLD_LAYER_PATH.matcher(instruction.text()).find()) {
+                                oldLayerPath.matcher(instruction.text()).find()) {
                             complete = false;
                             break;
                         }
@@ -111,8 +123,7 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
                 }
                 if (!layerCopies.isEmpty()) {
                     Edit launch = entrypoint(runtime, "application.jar");
-                    if (layers.size() != 4 || layerCopies.size() != 4 || launch == null ||
-                            !usesAppWorkdir(runtime, layerCopies.getFirst().start())) {
+                    if (layers.size() != 4 || layerCopies.size() != 4 || launch == null) {
                         complete = false;
                         break;
                     }
@@ -135,12 +146,12 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
         return updated.toString();
     }
 
-    private static List<Edit> toolsEntrypoints(Stage builder, List<Stage> runtimes) {
+    private static List<Edit> toolsEntrypoints(Stage builder, WorkingDirectory builderDirectory, List<Stage> runtimes) {
         Matcher extract = null;
         for (var instruction : builder.body()) {
             Matcher match = TOOLS_EXTRACT.matcher(instruction.text());
             if (match.matches()) {
-                if (extract != null || !usesAppWorkdir(builder, instruction.start())) {
+                if (extract != null || builderDirectory.start() >= instruction.start()) {
                     return List.of();
                 }
                 extract = match;
@@ -151,20 +162,29 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
         }
 
         String jar = extract.group(1);
-        String directory = "/app/" + extract.group(2) + "/";
+        String directory = builderDirectory.path() + extract.group(2) + "/";
+        Pattern layerDirectories = Pattern.compile(Pattern.quote(builderDirectory.path()) + "(?:[\\w.-]+/)?");
         List<Edit> edits = new ArrayList<>();
         for (Stage runtime : runtimes) {
             Edit launch = entrypoint(runtime, jar);
-            if (launch == null) {
+            WorkingDirectory runtimeDirectory = workingDirectory(runtime);
+            if (launch == null || runtimeDirectory == null) {
                 continue;
             }
             Set<String> layers = new HashSet<>();
             boolean matches = true;
             for (var instruction : runtime.body()) {
-                Matcher copy = STANDARD_LAYER_COPY.matcher(instruction.text());
-                if (copy.matches() && (!builder.alias().equalsIgnoreCase(copy.group(1)) ||
-                        !directory.equals(copy.group(2)) || !usesAppWorkdir(runtime, instruction.start()) ||
-                        !layers.add(copy.group(3)))) {
+                Matcher copy = LAYER_COPY.matcher(instruction.text());
+                if (!copy.matches()) {
+                    continue;
+                }
+                String source = resolveCopyDirectory(runtime, instruction.start(), copy.group(2));
+                if (source != null && !layerDirectories.matcher(source).matches()) {
+                    continue;
+                }
+                if (!builder.alias().equalsIgnoreCase(copy.group(1)) || !directory.equals(source) ||
+                        !runtimeDirectory.isCopyDestination(copy.group(4), instruction.start()) ||
+                        !layers.add(copy.group(3))) {
                     matches = false;
                     break;
                 }
@@ -176,10 +196,45 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
         return edits;
     }
 
-    private static boolean usesAppWorkdir(Stage stage, int before) {
+    private static WorkingDirectory workingDirectory(Stage stage) {
         var workdirs = stage.body().stream().filter(instruction -> WORKDIR.matcher(instruction.text()).find()).toList();
-        return workdirs.isEmpty() || (workdirs.size() == 1 && workdirs.getFirst().start() < before &&
-                workdirs.getFirst().text().matches("(?i:^[ \\t]*WORKDIR)[ \\t]+/app/?[ \\t]*"));
+        if (workdirs.isEmpty()) {
+            return new WorkingDirectory("/app/", -1);
+        }
+        var instruction = workdirs.getFirst();
+        Matcher match = WORKDIR_VALUE.matcher(instruction.text());
+        return workdirs.size() == 1 && match.matches() ?
+                new WorkingDirectory(withTrailingSlash(match.group(1)), instruction.start()) : null;
+    }
+
+    private static String resolveCopyDirectory(Stage stage, int before, String path) {
+        Matcher reference = DIRECTORY_ARGUMENT.matcher(path);
+        if (!reference.matches()) {
+            return path.contains("$") ? null : path;
+        }
+
+        String name = reference.group(1);
+        Pattern defaultArgument = Pattern.compile("(?i:^[ \\t]*ARG)[ \\t]+" + name + "=([\\w.-]+(?:/[\\w.-]+)*/?)[ \\t]*");
+        Pattern assignment = Pattern.compile("(?i:^[ \\t]*(?:ARG|ENV))[ \\t]+(?:.*[\\s\"'])?[\"']?" + name +
+                "(?=[=\\s\"']|$)", Pattern.DOTALL);
+        String directory = null;
+        for (var instruction : stage.body()) {
+            if (instruction.start() >= before) {
+                break;
+            }
+            if (assignment.matcher(instruction.text()).find()) {
+                Matcher argument = defaultArgument.matcher(instruction.text());
+                if (directory != null || !argument.matches()) {
+                    return null;
+                }
+                directory = withTrailingSlash("/" + argument.group(1)) + reference.group(2);
+            }
+        }
+        return directory;
+    }
+
+    private static String withTrailingSlash(String path) {
+        return path.endsWith("/") ? path : path + "/";
     }
 
     private static Edit singleEdit(Stage stage, Pattern pattern, String replacement) {
@@ -215,6 +270,12 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
     }
 
     private record Stage(String alias, List<MigrateSpringBootDockerfile.Instruction> body) {
+    }
+
+    private record WorkingDirectory(String path, int start) {
+        boolean isCopyDestination(String destination, int copyStart) {
+            return "./".equals(destination) ? start < copyStart : path.equals(withTrailingSlash(destination));
+        }
     }
 
     private record Edit(int start, int end, String replacement) {

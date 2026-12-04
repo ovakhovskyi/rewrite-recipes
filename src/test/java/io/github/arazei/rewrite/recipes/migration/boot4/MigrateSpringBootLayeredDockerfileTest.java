@@ -34,6 +34,33 @@ class MigrateSpringBootLayeredDockerfileTest {
             .replace("-Djarmode=layertools -jar app.jar extract",
                     "-Djarmode=tools -jar app.jar extract --layers --destination extracted")
             .replace("--from=compile /app/", "--from=compile /app/extracted/");
+    private static final String ARGUMENT_LAYOUT = """
+            FROM eclipse-temurin:25 AS builder
+
+            ARG JAR_FILE=target/*.jar
+            WORKDIR /builder_dir
+            COPY ${JAR_FILE} app.jar
+            HEALTHCHECK NONE
+            RUN java -Djarmode=layertools -jar app.jar extract
+
+            FROM eclipse-temurin:25
+            VOLUME /tmp
+
+            ARG BUILDER_DIR=builder_dir
+            ARG USER=myraif
+
+            COPY --from=builder /${BUILDER_DIR}/dependencies/ /app/
+            COPY --from=builder /${BUILDER_DIR}/snapshot-dependencies/ /app/
+            COPY --from=builder /${BUILDER_DIR}/spring-boot-loader/ /app/
+            COPY --from=builder /${BUILDER_DIR}/application/ /app/
+
+            WORKDIR /app/
+            USER ${USER}
+            ENV TZ=Europe/Kyiv
+            EXPOSE 8080
+
+            ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]
+            """;
 
     @Test
     void migratesAllPartsTogetherAndPreservesFormattingAndOptions() {
@@ -71,6 +98,58 @@ class MigrateSpringBootLayeredDockerfileTest {
         String custom = PARTIALLY_MIGRATED.replace("app.jar", "service.jar").replace("extracted", "boot-layers");
         assertEquals(custom.replace("\"org.springframework.boot.loader.launch.JarLauncher\"", "\"-jar\", \"service.jar\""),
                 migrate(dockerfile(custom)).getText());
+
+        String withOtherCopy = before.replace("ENTRYPOINT", "COPY --from=compile /app/assets/vendor/dependencies/ ./\nENTRYPOINT");
+        assertEquals(withOtherCopy.replace("\"org.springframework.boot.loader.launch.JarLauncher\"", "\"-jar\", \"app.jar\""),
+                migrate(dockerfile(withOtherCopy)).getText());
+    }
+
+    @Test
+    void migratesSeparateBuilderWorkdirWithAnArgumentAndAbsoluteDestinations() {
+        String expected = ARGUMENT_LAYOUT
+                .replace("COPY ${JAR_FILE} app.jar", "COPY ${JAR_FILE} application.jar")
+                .replace("-Djarmode=layertools -jar app.jar extract",
+                        "-Djarmode=tools -jar application.jar extract --layers --destination extracted")
+                .replace("--from=builder /${BUILDER_DIR}/", "--from=builder /${BUILDER_DIR}/extracted/")
+                .replace("\"org.springframework.boot.loader.launch.JarLauncher\"", "\"-jar\", \"application.jar\"");
+
+        PlainText migrated = migrate(dockerfile(ARGUMENT_LAYOUT));
+        assertEquals(expected, migrated.getText());
+        assertSame(migrated, migrate(migrated));
+
+        String literal = ARGUMENT_LAYOUT.replace("/${BUILDER_DIR}/", "/builder_dir/");
+        assertEquals(expected.replace("/${BUILDER_DIR}/", "/builder_dir/"), migrate(dockerfile(literal)).getText());
+    }
+
+    @Test
+    void fixesTheEntrypointForAnAlreadyExtractedArgumentBasedLayout() {
+        String before = ARGUMENT_LAYOUT
+                .replace("app.jar", "service.jar")
+                .replace("-Djarmode=layertools -jar service.jar extract",
+                        "-Djarmode=tools -jar service.jar extract --layers --destination boot-layers")
+                .replace("--from=builder /${BUILDER_DIR}/", "--from=builder /${BUILDER_DIR}/boot-layers/");
+
+        PlainText migrated = migrate(dockerfile(before));
+        assertEquals(before.replace("\"org.springframework.boot.loader.launch.JarLauncher\"", "\"-jar\", \"service.jar\""),
+                migrated.getText());
+        assertSame(migrated, migrate(migrated));
+    }
+
+    @Test
+    void skipsArgumentLayoutsWithUnresolvedSourcesOrWrongDestinations() {
+        for (String text : new String[]{
+                ARGUMENT_LAYOUT.replace("ARG BUILDER_DIR=builder_dir\n", ""),
+                ARGUMENT_LAYOUT.replace("ARG BUILDER_DIR=builder_dir", "ARG BUILDER_DIR=other_dir"),
+                ARGUMENT_LAYOUT.replace("ARG USER=myraif", "ENV BUILDER_DIR=other_dir\nARG USER=myraif"),
+                ARGUMENT_LAYOUT.replace("ARG BUILDER_DIR=builder_dir\n", "")
+                        .replace("WORKDIR /app/", "ARG BUILDER_DIR=builder_dir\nWORKDIR /app/"),
+                ARGUMENT_LAYOUT.replace("/application/ /app/", "/application/ /elsewhere/"),
+                ARGUMENT_LAYOUT.replace("/application/ /app/", "/application/ ./"),
+                ARGUMENT_LAYOUT + "\nFROM scratch\nARG BUILDER_DIR=builder_dir\n" +
+                        "COPY --from=builder /${BUILDER_DIR}/dependencies/ /deps\n"}) {
+            PlainText input = dockerfile(text);
+            assertSame(input, migrate(input), text);
+        }
     }
 
     @Test
