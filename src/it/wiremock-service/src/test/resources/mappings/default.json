@@ -1,0 +1,4 @@
+{
+  "request": {"method": "GET", "url": "/default-stub"},
+  "response": {"status": 200, "bodyFileName": "default-stub.txt"}
+}

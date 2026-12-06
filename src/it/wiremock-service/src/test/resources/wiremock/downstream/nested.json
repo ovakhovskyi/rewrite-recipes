@@ -1,0 +1,4 @@
+{
+  "request": {"method": "GET", "url": "/nested-stub"},
+  "response": {"status": 200, "body": "from the old classpath pattern"}
+}

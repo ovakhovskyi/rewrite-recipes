@@ -1,7 +1,9 @@
+# Run this from an isolated checkout of the service.
 mvn -U org.openrewrite.maven:rewrite-maven-plugin:6.46.1:runNoFork \
-  '-Drewrite.recipeArtifactCoordinates=org.openrewrite.recipe:rewrite-migrate-java:RELEASE,io.arconia.migrations:rewrite-spring:RELEASE,org.openrewrite.recipe:rewrite-spring:RELEASE,org.openrewrite.recipe:rewrite-testing-frameworks:RELEASE,io.github.arazei:rewrite-recipes:0.0.4' \
+  '-Drewrite.recipeArtifactCoordinates=org.openrewrite.recipe:rewrite-static-analysis:2.41.1,org.openrewrite.recipe:rewrite-migrate-java:3.42.1,io.arconia.migrations:rewrite-spring:1.10.0,org.openrewrite.recipe:rewrite-spring:6.37.1,org.openrewrite.recipe:rewrite-testing-frameworks:3.44.0,io.github.arazei:rewrite-recipes:0.0.7' \
   -Drewrite.activeRecipes=io.github.arazei.rewrite.recipes.UpgradeToJava25AndSpringBoot4 \
   '-Drewrite.configLocation=/home/arazei/IdeaProjects/openrewrite/examples/migration-boot4.yml' \
   '-Drewrite.additionalPlainTextMasks=**/Dockerfile' \
   -Drewrite.failOnInvalidActiveRecipes=true \
-  -Drewrite.exportDatatables=true
+  -Drewrite.exportDatatables=true &&
+mvn clean verify

@@ -3,7 +3,7 @@ name: io.github.arazei.rewrite.recipes.UpgradeToJava25AndSpringBoot4
 displayName: Migrate to Java 25 and Spring Boot 4 with Avro trust
 description: >-
   Upgrade Maven services to Java 25 and Spring Boot 4.1.x, migrate Jackson, Spring Kafka, OpenAPI Generator,
-  JUnit 4 tests, Testcontainers, Springdoc and Swagger, MyRaif dependencies and Java API types, and the company Dockerfile.
+  JUnit 4 tests, Testcontainers, WireMock, Springdoc and Swagger, MyRaif dependencies and Java API types, and the company Dockerfile.
   Remove the Zipkin starters, migrate the Resilience4j integration to Boot 4, upgrade Apache Avro and its Maven
   plugin to 1.12.2, configure Avro package trust, and centralize versions of unmanaged Maven dependencies.
 recipeList:
@@ -13,6 +13,8 @@ recipeList:
   # Prepare constructor arguments and dependency versions while the old Testcontainers names still match.
   - org.openrewrite.java.testing.testcontainers.ExplicitContainerImages
   - org.openrewrite.java.testing.testcontainers.Testcontainers2Dependencies
+  # Capture the legacy WireMock arguments before Arconia changes the annotation type.
+  - io.github.arazei.rewrite.recipes.migration.boot4.MigrateWireMockSpringBoot
   - io.arconia.rewrite.spring.boot4.UpgradeSpringBoot_4_1
   # Arconia can add these starters during the Boot 4 upgrade.
   - org.openrewrite.maven.RemoveDependency:

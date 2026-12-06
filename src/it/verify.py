@@ -5,11 +5,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from xml.etree import ElementTree
 
 PLUGIN = "org.openrewrite.maven:rewrite-maven-plugin:6.25.0"
 RECIPE = "io.github.arazei.rewrite.recipes.ConfigureAvroTrust"
-COORDINATES = "io.github.arazei:rewrite-recipes:1.0.0-SNAPSHOT"
 HERE = Path(__file__).resolve().parent
+POM = ElementTree.parse(HERE.parents[1] / "pom.xml")
+COORDINATES = "io.github.arazei:rewrite-recipes:" + POM.findtext("{*}version")
 APP = Path("src/main/java/example/orders")
 FACTORIES = Path("src/main/resources/META-INF/spring.factories")
 INITIALIZER = APP / "config/AvroTrustInitializer.java"
