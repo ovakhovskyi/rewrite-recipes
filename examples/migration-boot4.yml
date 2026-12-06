@@ -4,7 +4,7 @@ displayName: Migrate to Java 25 and Spring Boot 4 with Avro trust
 description: >-
   Upgrade Maven services to Java 25 and Spring Boot 4.1.x, migrate Jackson, Spring Kafka, OpenAPI Generator,
   JUnit 4 tests, Testcontainers, Springdoc and Swagger, MyRaif dependencies and Java API types, and the company Dockerfile.
-  Remove the Zipkin starters, exclude transitive Resilience4j Boot 3 integration, upgrade Apache Avro and its Maven
+  Remove the Zipkin starters, migrate the Resilience4j integration to Boot 4, upgrade Apache Avro and its Maven
   plugin to 1.12.2, configure Avro package trust, and centralize versions of unmanaged Maven dependencies.
 recipeList:
   # Convert JUnit 4 tests before the Testcontainers and Boot upgrades change the test dependencies.
@@ -33,9 +33,7 @@ recipeList:
   - io.github.arazei.rewrite.recipes.migration.boot4.RestoreSpringdocForOpenApi
   # Springdoc and the platform BOM establish the Swagger 3 artifacts and versions.
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateSwaggerDependencies
-  - org.openrewrite.maven.ExcludeDependency:
-      groupId: io.github.resilience4j
-      artifactId: resilience4j-spring-boot3
+  - io.github.arazei.rewrite.recipes.migration.boot4.MigrateResilience4jSpringBoot4
   - io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyJavaApi
   - io.github.arazei.rewrite.recipes.migration.boot4.RemoveLegacyClasses
   # Inspect the migrated main sources before the final version management step.

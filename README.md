@@ -10,7 +10,7 @@ From the project directory:
 mvn clean install
 ```
 
-A JDK 25 is required to build and run the recipe. The `mvn -version` command shows which JDK Maven uses. `mvn clean install` installs the JAR with coordinates `io.github.arazei:rewrite-recipes:1.0.0-SNAPSHOT` and Java 25 bytecode.
+A JDK 25 is required to build and run the recipe. The `mvn -version` command shows which JDK Maven uses. `mvn clean install` installs `io.github.arazei:rewrite-recipes` at the version declared in `pom.xml`.
 
 ## Running in a service
 
@@ -34,7 +34,7 @@ The [composite recipe](examples/migration-boot4.yml) upgrades to Java 25 and the
 ```bash
 mvn -s settings.xml -U \
   org.openrewrite.maven:rewrite-maven-plugin:6.46.1:dryRun \
-  -Drewrite.recipeArtifactCoordinates="org.openrewrite.recipe:rewrite-migrate-java:RELEASE,io.arconia.migrations:rewrite-spring:RELEASE,org.openrewrite.recipe:rewrite-spring:RELEASE,org.openrewrite.recipe:rewrite-testing-frameworks:RELEASE,io.github.arazei:rewrite-recipes:1.0.0-SNAPSHOT" \
+  -Drewrite.recipeArtifactCoordinates="org.openrewrite.recipe:rewrite-migrate-java:RELEASE,io.arconia.migrations:rewrite-spring:RELEASE,org.openrewrite.recipe:rewrite-spring:RELEASE,org.openrewrite.recipe:rewrite-testing-frameworks:RELEASE,io.github.arazei:rewrite-recipes:0.0.4" \
   -Drewrite.activeRecipes=io.github.arazei.rewrite.recipes.UpgradeToJava25AndSpringBoot4 \
   '-Drewrite.configLocation=/path/to/openrewrite/examples/migration-boot4.yml' \
   '-Drewrite.additionalPlainTextMasks=**/Dockerfile' \
@@ -44,13 +44,13 @@ mvn -s settings.xml -U \
 
 Review `target/rewrite/rewrite.patch` and replace `:dryRun` with `:run` to apply it. If the service fails during the preliminary Maven build, invoke `:dryRunNoFork` to preview or `:runNoFork` to apply directly. These goals let OpenRewrite run before lifecycle-bound generation and compilation. After applying the migration, run `mvn -s settings.xml clean verify` to regenerate and compile the sources with the updated dependencies.
 
-In one invocation, the composite migrates Jackson and the platform BOM, restores Springdoc, and reconciles the Swagger classpath. `UpgradeApacheAvro` updates matching Maven declarations for `org.apache.avro:avro` and `org.apache.avro:avro-maven-plugin` to `1.12.2` after the MyRaif BOM migration. The next cycle inspects the migrated starter sources before centralizing unmanaged dependency versions. The composite also excludes the legacy Resilience4j integration and checks the resulting compile and runtime classpaths for Avro 1.12.2 before registering package trust.
+In one invocation, the composite migrates Jackson and the platform BOM, restores Springdoc, and reconciles the Swagger classpath. `UpgradeApacheAvro` updates matching Maven declarations for `org.apache.avro:avro` and `org.apache.avro:avro-maven-plugin` to `1.12.2` after the MyRaif BOM migration. The next cycle inspects the migrated starter sources before centralizing unmanaged dependency versions. The composite checks the resulting compile and runtime classpaths for Avro 1.12.2 before registering package trust.
 
 The composite runs OpenRewrite's Spring Kafka 4 migration. It replaces fully qualified Spring Kafka class names such as `JsonSerializer` and `JsonDeserializer` with their `JacksonJson*` equivalents in Java code and in Spring Boot configuration values, including `json-producer.value-serializer` in `application.yml`.
 
 After Arconia's Boot upgrade, the composite removes the direct Maven dependencies `org.springframework.boot:spring-boot-starter-zipkin` and `org.springframework.boot:spring-boot-starter-zipkin-test` to avoid conflicts with OpenTelemetry.
 
-The composite uses the resolved Maven dependency tree to exclude `io.github.resilience4j:resilience4j-spring-boot3` from the direct dependencies that bring it in transitively. Verify the result with `mvn -s settings.xml dependency:tree -Dincludes=io.github.resilience4j:resilience4j-spring-boot3`. With Spring Cloud Circuit Breaker 5.0.x, the exclusion can prevent startup if the service relies on that module to provide beans such as `CircuitBreakerRegistry`. Ensure the service has compatible Resilience4j configuration and verify that it starts.
+`io.github.arazei.rewrite.recipes.migration.boot4.MigrateResilience4jSpringBoot4` replaces `resilience4j-spring-boot3` with `resilience4j-spring-boot4`, then excludes the old artifact from dependencies that bring it in transitively, including Spring Cloud Circuit Breaker. It uses `2.4.0` when the replacement has no managed version. For a service already on Spring Boot 4, activate this recipe directly with `io.github.arazei:rewrite-recipes:0.0.4` as the only recipe artifact. Verify the classpath with `mvn -s settings.xml dependency:tree -Dincludes=io.github.resilience4j:resilience4j-spring-boot3,io.github.resilience4j:resilience4j-spring-boot4` and start the application.
 
 The composite converts JUnit 4 tests to Jupiter in modules that resolve `junit:junit` on the test classpath. This step runs before the Testcontainers and Spring Boot upgrades. To recover a test that was partially migrated without the legacy classpath, restore its original JUnit 4 imports, including `import org.junit.Test;` if that import was removed, and temporarily add `junit:junit:4.13.2` in test scope. Run the composite again with `runNoFork`. OpenRewrite uses the dependency to resolve the old types and removes it during the JUnit migration.
 
@@ -77,7 +77,9 @@ Run the Java API migration on the original service while Maven can still resolve
 
 `io.github.arazei.rewrite.recipes.migration.boot4.MigrateSpringBootDockerfile` replaces the image in every `FROM` in files named `Dockerfile` with `harbor.shared.avalaunch.rbua/infra-resources/eclipse-temurin-base-image:25-jre-ubi10-minimal`, including `FROM` references to earlier stages. It preserves `--platform` and `AS` aliases and adds `WORKDIR /app` immediately after `FROM` only when that stage has no `WORKDIR`. To run just this step, use its recipe name and `io.github.arazei:rewrite-recipes:1.0.0-SNAPSHOT` as the only recipe artifact, omit `rewrite.configLocation`, and keep the Dockerfile mask. Reinstall the recipe JAR to pick up changes to this step.
 
-`io.github.arazei.rewrite.recipes.migration.boot4.MigrateSpringBootLayeredDockerfile` migrates the legacy layered layout as a unit: it renames the builder JAR to `application.jar`, uses `jarmode=tools` to extract into `extracted`, updates all four layer copies, and changes the exec-form `ENTRYPOINT` from `JarLauncher` to `-jar application.jar` while retaining JVM options. If a Dockerfile already uses `tools extract --layers --destination` and copies all four layers from that destination, it updates the `ENTRYPOINT` using the existing JAR filename. Each stage can declare its own absolute `WORKDIR` or use the `/app` default supplied by the preceding recipe. An absolute `COPY` destination can match the runtime `WORKDIR` even when it is declared after the copies. A layer source such as `/${BUILDER_DIR}/dependencies/` is supported when a single `ARG BUILDER_DIR` with a matching literal default is declared in the receiving stage before the copies.
+`io.github.arazei.rewrite.recipes.migration.boot4.MigrateSpringBootLayeredDockerfile` migrates the legacy `layertools` layout by renaming the builder JAR to `application.jar`, extracting with `jarmode=tools` into `extracted`, updating all four layer copies, and changing the exec-form `ENTRYPOINT` to `-jar application.jar` with the original JVM options. If a Dockerfile already uses `jarmode=tools` to extract and copy all four layers, the recipe uses the existing JAR filename. It removes `--launcher` from commands such as `extract --layers --launcher --destination . --force` when it can migrate the `ENTRYPOINT` for each stage that copies those layers. The `application` layer then contains the JAR that the runtime launches.
+
+Each stage can declare its own absolute `WORKDIR` or use the `/app` default supplied by the preceding recipe. An absolute `COPY` destination can match the runtime `WORKDIR` even when it is declared after the copies. A layer source such as `/${BUILDER_DIR}/dependencies/` is supported when a single `ARG BUILDER_DIR` with a matching literal default is declared in the receiving stage before the copies.
 
 `io.github.arazei.rewrite.recipes.migration.boot4.MigrateGitHubWorkflows` updates `.github/workflows/*.yml` and `.github/workflows/*.yaml`. It replaces `image` values starting with `harbor.shared.avalaunch.rbua/infra-resources/maven-` with `harbor.shared.avalaunch.rbua/infra-resources/maven-3.10:25`. When a mapping contains both a `tool` starting with `maven-` and a scalar `version`, it sets them to `maven-3.10` and `25`. For a standalone preview, use this recipe name in the Java API preview command above.
 

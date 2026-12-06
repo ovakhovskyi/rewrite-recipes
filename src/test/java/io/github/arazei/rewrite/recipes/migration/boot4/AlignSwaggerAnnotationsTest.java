@@ -13,7 +13,6 @@ import org.openrewrite.internal.InMemoryLargeSourceSet;
 import org.openrewrite.java.ChangePackage;
 import org.openrewrite.java.JavaParser;
 import org.openrewrite.maven.ChangePropertyValue;
-import org.openrewrite.maven.ExcludeDependency;
 import org.openrewrite.maven.MavenExecutionContextView;
 import org.openrewrite.maven.MavenParser;
 import org.openrewrite.maven.tree.MavenRepository;
@@ -446,9 +445,11 @@ class AlignSwaggerAnnotationsTest {
         String bom = "myraif-platform-dependencies";
         String resilience = "io.github.resilience4j";
         String boot3Integration = "resilience4j-spring-boot3";
+        String boot4Integration = "resilience4j-spring-boot4";
         publish("org.apache.avro", "avro", "1.12.1", "");
         publish("org.apache.avro", "avro", "1.12.2", "");
         publish(resilience, boot3Integration, "1", "");
+        publish(resilience, boot4Integration, "2.4.0", "");
         publish(oldCompany, bff, "3", dependencies(dependency("org.apache.avro", "avro", "1.12.1", "")));
         publish(company, bff, "4", dependencies(dependency("org.apache.avro", "avro", "1.12.2", "")
                 + dependency(SWAGGER, "swagger-core", CORE_VERSION, "")
@@ -465,7 +466,8 @@ class AlignSwaggerAnnotationsTest {
         String management = "<dependencyManagement>" + dependencies(dependency(company, bom, "3", "<type>pom</type><scope>import</scope>"))
                 + "</dependencyManagement>";
         var files = new ArrayList<>(parse(ctx, management + dependencies(dependency(oldCompany, bff, "3", "")
-                + dependency(company, "extra", "7", "") + dependency(company, "legacy-only", null, ""))));
+                + dependency(company, "extra", "7", "") + dependency(company, "legacy-only", null, "")
+                + dependency(resilience, boot3Integration, "1", ""))));
         var app = JavaParser.fromJavaVersion().dependsOn("""
                 package org.springframework.boot.autoconfigure;
                 public @interface SpringBootApplication {}
@@ -477,7 +479,7 @@ class AlignSwaggerAnnotationsTest {
                 """).findFirst().orElseThrow();
         files.add(app.withSourcePath(Path.of("app/src/main/java/example/App.java")));
         var migration = new CompositeRecipe(List.of(new MigrateCompanyDependencies(), new AlignSwaggerAnnotations(),
-                new ExcludeDependency(resilience, boot3Integration, null),
+                new MigrateResilience4jSpringBoot4(),
                 new ConfigureAvroTrust(null, List.of("example.events"), true)));
 
         var results = migration.run(new InMemoryLargeSourceSet(files), ctx).getChangeset().getAllResults();
@@ -487,13 +489,60 @@ class AlignSwaggerAnnotationsTest {
         assertTrue(direct(after, bff).getChild("version").isEmpty());
         assertEquals("7", direct(after, "extra").getChildValue("version").orElseThrow());
         assertEquals("6", direct(after, "legacy-only").getChildValue("version").orElseThrow());
+        assertEquals("2.4.0", direct(after, boot4Integration).getChildValue("version").orElseThrow());
+        assertTrue(direct(after, bff).getChild("exclusions").orElseThrow().getChildren("exclusion").stream()
+                .anyMatch(exclusion -> exclusion.getChildValue("artifactId").orElseThrow().equals(boot3Integration)));
         assertResolvedAnnotations(after);
         var model = after.getMarkers().findFirst(MavenResolutionResult.class).orElseThrow();
-        assertTrue(model.findDependencies(resilience, boot3Integration, Scope.Compile).isEmpty());
+        assertTrue(model.findDependencies(resilience, boot3Integration, null).isEmpty());
         assertTrue(results.stream().anyMatch(result -> result.getBefore() == null && result.getAfter().getSourcePath()
                 .endsWith("example/config/AvroTrustInitializer.java")));
         assertTrue(results.stream().anyMatch(result -> result.getBefore() == null && result.getAfter().getSourcePath()
                 .endsWith("META-INF/spring.factories")));
+    }
+
+    @Test
+    void replacesTransitiveResilience4jAndKeepsItsRuntimeScope() throws IOException {
+        String resilience = "io.github.resilience4j";
+        String boot3Integration = "resilience4j-spring-boot3";
+        String boot4Integration = "resilience4j-spring-boot4";
+        String starter = "spring-cloud-starter-circuitbreaker-resilience4j";
+        publish(resilience, boot3Integration, "2.4.0", "");
+        publish(resilience, boot4Integration, "2.4.0", "");
+        publish("org.springframework.cloud", starter, "5.0.3", dependencies(dependency(resilience, boot3Integration, "2.4.0", "")));
+
+        var ctx = context();
+        var recipe = new MigrateResilience4jSpringBoot4();
+        var app = dependencies(dependency("org.springframework.cloud", starter, "5.0.3", "<scope>runtime</scope>"));
+        var after = rewriteApp(recipe, parse(ctx, app), ctx);
+
+        assertEquals("runtime", direct(after, boot4Integration).getChildValue("scope").orElseThrow());
+        assertEquals(boot3Integration, direct(after, starter).getChild("exclusions").orElseThrow()
+                .getChild("exclusion").orElseThrow().getChildValue("artifactId").orElseThrow());
+        var model = after.getMarkers().findFirst(MavenResolutionResult.class).orElseThrow();
+        assertTrue(model.findDependencies(resilience, boot3Integration, null).isEmpty());
+        assertTrue(model.findDependencies(resilience, boot4Integration, Scope.Compile).isEmpty());
+        assertNoChanges(recipe, parseProject(ctx, Parser.Input.fromString(APP, after.printAll())), ctx);
+    }
+
+    @Test
+    void reusesAnExistingBoot4IntegrationWhenBoot3StillAppearsInTheGraph() throws IOException {
+        String resilience = "io.github.resilience4j";
+        String boot3Integration = "resilience4j-spring-boot3";
+        String boot4Integration = "resilience4j-spring-boot4";
+        publish(resilience, boot3Integration, "2.4.0", "");
+        publish(resilience, boot4Integration, "2.4.0", "");
+
+        var ctx = context();
+        var recipe = new MigrateResilience4jSpringBoot4();
+        var app = dependencies(dependency(resilience, boot3Integration, "2.4.0", "")
+                + dependency(resilience, boot4Integration, "2.4.0", "<scope>test</scope>"));
+        var after = rewriteApp(recipe, parse(ctx, app), ctx);
+
+        assertEquals(1, after.getRoot().getChild("dependencies").orElseThrow().getChildren("dependency").size());
+        var model = after.getMarkers().findFirst(MavenResolutionResult.class).orElseThrow();
+        assertTrue(model.findDependencies(resilience, boot3Integration, null).isEmpty());
+        assertEquals(1, model.findDependencies(resilience, boot4Integration, Scope.Compile).size());
     }
 
     private InMemoryExecutionContext context() {

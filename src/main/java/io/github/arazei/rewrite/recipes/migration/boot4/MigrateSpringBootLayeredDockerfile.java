@@ -24,7 +24,9 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
     private static final Pattern JAR_COPY = Pattern.compile("(?i:^[ \\t]*COPY)[ \\t]+\\$\\{JAR_FILE}[ \\t]+(app\\.jar)[ \\t]*");
     private static final Pattern EXTRACT = Pattern.compile("(?i:^[ \\t]*RUN)[ \\t]+(java[ \\t]+-Djarmode=layertools[ \\t]+-jar[ \\t]+app\\.jar[ \\t]+extract)[ \\t]*");
     private static final Pattern TOOLS_EXTRACT = Pattern.compile("(?i:^[ \\t]*RUN)[ \\t]+java[ \\t]+-Djarmode=tools[ \\t]+-jar[ \\t]+" +
-            "([\\w.-]+\\.jar)[ \\t]+extract[ \\t]+--layers[ \\t]+--destination[ \\t]+([\\w-][\\w.-]*)/?[ \\t]*");
+            "([\\w.-]+\\.jar)[ \\t]+extract(?=[ \\t]|$)");
+    private static final Pattern EXTRACT_OPTION = Pattern.compile(
+            "\\G[ \\t]+(?:(--layers|--launcher|--force)|--destination[ \\t]+(\\.|[\\w-][\\w.-]*)/?)(?=[ \\t]|$)");
     private static final String LAYER = "(dependencies|spring-boot-loader|snapshot-dependencies|application)";
     private static final String ABSOLUTE_DIRECTORY = "/(?:[\\w.-]+/)*[\\w.-]*";
     private static final Pattern LAYER_COPY = Pattern.compile("(?i:^[ \\t]*COPY)[ \\t]+--from=([\\w.-]+)[ \\t]+" +
@@ -90,52 +92,15 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
                     "java -Djarmode=tools -jar application.jar extract --layers --destination extracted");
             List<Stage> runtimes = stages.subList(i + 1, stages.size());
             if (jar == null || extract == null || jar.start() >= extract.start() || builderDirectory.start() >= jar.start()) {
-                edits.addAll(toolsEntrypoints(builder, builderDirectory, runtimes));
+                ToolsExtraction tools = toolsExtraction(builder, builderDirectory);
+                if (tools != null) {
+                    edits.addAll(tools.launcher() == null ? toolsEntrypoints(builder, builderDirectory, runtimes, tools) :
+                            migrateLauncherLayout(builder, runtimes, tools.directory(), tools.jar(), "", List.of(tools.launcher())));
+                }
                 continue;
             }
-
-            Pattern oldLayerPath = Pattern.compile("(?:" + Pattern.quote(builderDirectory.path()) + "|/\\$[^\\s\"/]+/(?:[^\\s\"/]+/)*)" +
-                    LAYER + "(?=/|[\"\\s]|$)");
-            List<Edit> consumers = new ArrayList<>();
-            boolean complete = true;
-            for (Stage runtime : runtimes) {
-                WorkingDirectory runtimeDirectory = workingDirectory(runtime);
-                List<Edit> layerCopies = new ArrayList<>();
-                Set<String> layers = new HashSet<>();
-                for (var instruction : runtime.body()) {
-                    Matcher copy = LAYER_COPY.matcher(instruction.text());
-                    if (copy.matches() && builder.alias().equalsIgnoreCase(copy.group(1)) &&
-                            builderDirectory.path().equals(resolveCopyDirectory(runtime, instruction.start(), copy.group(2))) &&
-                            runtimeDirectory != null && runtimeDirectory.isCopyDestination(copy.group(4), instruction.start())) {
-                        layers.add(copy.group(3));
-                        layerCopies.add(edit(instruction, copy, 2, copy.group(2) + "extracted/"));
-                    } else {
-                        Matcher from = COPY_FROM.matcher(instruction.text());
-                        if (from.find() && builder.alias().equalsIgnoreCase(from.group(1)) &&
-                                oldLayerPath.matcher(instruction.text()).find()) {
-                            complete = false;
-                            break;
-                        }
-                    }
-                }
-                if (!complete) {
-                    break;
-                }
-                if (!layerCopies.isEmpty()) {
-                    Edit launch = entrypoint(runtime, "application.jar");
-                    if (layers.size() != 4 || layerCopies.size() != 4 || launch == null) {
-                        complete = false;
-                        break;
-                    }
-                    consumers.addAll(layerCopies);
-                    consumers.add(launch);
-                }
-            }
-            if (complete && !consumers.isEmpty()) {
-                edits.add(jar);
-                edits.add(extract);
-                edits.addAll(consumers);
-            }
+            edits.addAll(migrateLauncherLayout(builder, runtimes, builderDirectory.path(), "application.jar", "extracted/",
+                    List.of(jar, extract)));
         }
 
         StringBuilder updated = new StringBuilder(text);
@@ -146,27 +111,98 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
         return updated.toString();
     }
 
-    private static List<Edit> toolsEntrypoints(Stage builder, WorkingDirectory builderDirectory, List<Stage> runtimes) {
-        Matcher extract = null;
-        for (var instruction : builder.body()) {
-            Matcher match = TOOLS_EXTRACT.matcher(instruction.text());
-            if (match.matches()) {
-                if (extract != null || builderDirectory.start() >= instruction.start()) {
+    private static List<Edit> migrateLauncherLayout(Stage builder, List<Stage> runtimes, String directory, String jar,
+                                                    String newSubdirectory, List<Edit> builderEdits) {
+        Pattern layerPath = Pattern.compile("(?:" + Pattern.quote(directory) + "|/\\$[^\\s\"/]+/(?:[^\\s\"/]+/)*)" +
+                LAYER + "(?=/|[\"\\s]|$)");
+        List<Edit> edits = new ArrayList<>();
+        for (Stage runtime : runtimes) {
+            WorkingDirectory runtimeDirectory = workingDirectory(runtime);
+            Set<String> layers = new HashSet<>();
+            for (var instruction : runtime.body()) {
+                Matcher copy = LAYER_COPY.matcher(instruction.text());
+                if (copy.matches() && builder.alias().equalsIgnoreCase(copy.group(1)) &&
+                        directory.equals(resolveCopyDirectory(runtime, instruction.start(), copy.group(2))) &&
+                        runtimeDirectory != null && runtimeDirectory.isCopyDestination(copy.group(4), instruction.start())) {
+                    if (!layers.add(copy.group(3))) {
+                        return List.of();
+                    }
+                    if (!newSubdirectory.isEmpty()) {
+                        edits.add(edit(instruction, copy, 2, copy.group(2) + newSubdirectory));
+                    }
+                } else {
+                    Matcher from = COPY_FROM.matcher(instruction.text());
+                    if (from.find() && builder.alias().equalsIgnoreCase(from.group(1)) &&
+                            layerPath.matcher(instruction.text()).find()) {
+                        return List.of();
+                    }
+                }
+            }
+            if (!layers.isEmpty()) {
+                Edit launch = entrypoint(runtime, jar);
+                if (layers.size() != 4 || launch == null) {
                     return List.of();
                 }
-                extract = match;
+                edits.add(launch);
             }
         }
-        if (extract == null) {
-            return List.of();
+        if (!edits.isEmpty()) {
+            edits.addAll(builderEdits);
         }
+        return edits;
+    }
 
-        String jar = extract.group(1);
-        String directory = builderDirectory.path() + extract.group(2) + "/";
+    private static ToolsExtraction toolsExtraction(Stage builder, WorkingDirectory builderDirectory) {
+        ToolsExtraction extraction = null;
+        for (var instruction : builder.body()) {
+            Matcher match = TOOLS_EXTRACT.matcher(instruction.text());
+            if (!match.find()) {
+                continue;
+            }
+            if (extraction != null || builderDirectory.start() >= instruction.start()) {
+                return null;
+            }
+            extraction = parseToolsExtraction(instruction, match, builderDirectory.path());
+            if (extraction == null) {
+                return null;
+            }
+        }
+        return extraction;
+    }
+
+    private static ToolsExtraction parseToolsExtraction(MigrateSpringBootDockerfile.Instruction instruction,
+                                                        Matcher extract, String workingDirectory) {
+        Matcher options = EXTRACT_OPTION.matcher(instruction.text()).region(extract.end(), instruction.text().length());
+        Set<String> seen = new HashSet<>();
+        String destination = null;
+        Edit launcher = null;
+        int end = extract.end();
+        while (options.find()) {
+            String flag = options.group(1);
+            if (!seen.add(flag == null ? "--destination" : flag)) {
+                return null;
+            }
+            if (flag == null) {
+                destination = options.group(2);
+            } else if ("--launcher".equals(flag)) {
+                launcher = edit(instruction, options, 0, "");
+            }
+            end = options.end();
+        }
+        if (destination == null || !seen.contains("--layers") || !instruction.text().substring(end).isBlank() ||
+                (".".equals(destination) && !seen.contains("--force"))) {
+            return null;
+        }
+        String directory = ".".equals(destination) ? workingDirectory : workingDirectory + destination + "/";
+        return new ToolsExtraction(extract.group(1), directory, launcher);
+    }
+
+    private static List<Edit> toolsEntrypoints(Stage builder, WorkingDirectory builderDirectory, List<Stage> runtimes,
+                                               ToolsExtraction extraction) {
         Pattern layerDirectories = Pattern.compile(Pattern.quote(builderDirectory.path()) + "(?:[\\w.-]+/)?");
         List<Edit> edits = new ArrayList<>();
         for (Stage runtime : runtimes) {
-            Edit launch = entrypoint(runtime, jar);
+            Edit launch = entrypoint(runtime, extraction.jar());
             WorkingDirectory runtimeDirectory = workingDirectory(runtime);
             if (launch == null || runtimeDirectory == null) {
                 continue;
@@ -182,7 +218,7 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
                 if (source != null && !layerDirectories.matcher(source).matches()) {
                     continue;
                 }
-                if (!builder.alias().equalsIgnoreCase(copy.group(1)) || !directory.equals(source) ||
+                if (!builder.alias().equalsIgnoreCase(copy.group(1)) || !extraction.directory().equals(source) ||
                         !runtimeDirectory.isCopyDestination(copy.group(4), instruction.start()) ||
                         !layers.add(copy.group(3))) {
                     matches = false;
@@ -276,6 +312,9 @@ public final class MigrateSpringBootLayeredDockerfile extends Recipe {
         boolean isCopyDestination(String destination, int copyStart) {
             return "./".equals(destination) ? start < copyStart : path.equals(withTrailingSlash(destination));
         }
+    }
+
+    private record ToolsExtraction(String jar, String directory, Edit launcher) {
     }
 
     private record Edit(int start, int end, String replacement) {

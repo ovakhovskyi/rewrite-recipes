@@ -34,6 +34,11 @@ class MigrateSpringBootLayeredDockerfileTest {
             .replace("-Djarmode=layertools -jar app.jar extract",
                     "-Djarmode=tools -jar app.jar extract --layers --destination extracted")
             .replace("--from=compile /app/", "--from=compile /app/extracted/");
+    private static final String TOOLS_LAUNCHER_LAYOUT = LEGACY
+            .replace(" AS compile\n", " AS compile\nWORKDIR /app\n")
+            .replace("VOLUME /tmp", "WORKDIR /app\nVOLUME /tmp")
+            .replace("-Djarmode=layertools -jar app.jar extract",
+                    "-Djarmode=tools -jar app.jar extract --layers --launcher --destination . --force");
     private static final String ARGUMENT_LAYOUT = """
             FROM eclipse-temurin:25 AS builder
 
@@ -105,6 +110,29 @@ class MigrateSpringBootLayeredDockerfileTest {
     }
 
     @Test
+    void migratesToolsLauncherExtractionToAnExecutableJar() {
+        String before = TOOLS_LAUNCHER_LAYOUT;
+        String expected = before.replace(" --launcher", "")
+                .replace("\"org.springframework.boot.loader.launch.JarLauncher\"", "\"-jar\", \"app.jar\"");
+
+        PlainText migrated = migrate(dockerfile(before));
+        assertEquals(expected, migrated.getText());
+        assertSame(migrated, migrate(migrated));
+
+        String reordered = before.replace("--layers --launcher --destination . --force",
+                "--destination . --force --launcher --layers");
+        assertEquals(expected.replace("--layers --destination . --force", "--destination . --force --layers"),
+                migrate(dockerfile(reordered)).getText());
+    }
+
+    @Test
+    void keepsToolsLauncherExtractionWhenAnotherStageUsesItsExplodedLayers() {
+        String before = TOOLS_LAUNCHER_LAYOUT + "\nFROM scratch\nCOPY --from=compile /app/application/ /assets/\n";
+        PlainText input = dockerfile(before);
+        assertSame(input, migrate(input));
+    }
+
+    @Test
     void migratesSeparateBuilderWorkdirWithAnArgumentAndAbsoluteDestinations() {
         String expected = ARGUMENT_LAYOUT
                 .replace("COPY ${JAR_FILE} app.jar", "COPY ${JAR_FILE} application.jar")
@@ -158,7 +186,7 @@ class MigrateSpringBootLayeredDockerfileTest {
                 PARTIALLY_MIGRATED.replace("COPY --from=compile /app/extracted/application/ ./\n", ""),
                 PARTIALLY_MIGRATED.replace("/app/extracted/application/", "/app/elsewhere/application/"),
                 PARTIALLY_MIGRATED.replace("--from=compile /app/extracted/application/", "--from=other /app/extracted/application/"),
-                PARTIALLY_MIGRATED.replace("--destination extracted", "--destination extracted --launcher")}) {
+                PARTIALLY_MIGRATED.replace("--destination extracted", "--destination extracted --application-filename custom.jar")}) {
             PlainText input = dockerfile(text);
             assertSame(input, migrate(input));
         }
