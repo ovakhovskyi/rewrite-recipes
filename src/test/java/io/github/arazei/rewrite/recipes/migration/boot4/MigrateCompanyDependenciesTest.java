@@ -196,7 +196,7 @@ class MigrateCompanyDependenciesTest {
 
     private static void assertBom(Xml.Document migrated, String property) {
         Xml.Tag root = migrated.getRoot();
-        assertEquals("4.1.3-v.1", child(root, "properties").getChildValue(property).orElseThrow());
+        assertEquals("4.1.3-v.2", child(root, "properties").getChildValue(property).orElseThrow());
         var imports = child(child(root, "dependencyManagement"), "dependencies").getChildren("dependency").stream()
                 .filter(tag -> tag.getChildValue("artifactId").orElse("").equals("myraif-platform-dependencies")).toList();
         assertEquals(1, imports.size());
@@ -278,7 +278,7 @@ class MigrateCompanyDependenciesTest {
 
     private void publishBoms(String previousEntries, String currentEntries) throws IOException {
         publish(COMPANY_GROUP, BOM, "3", "<packaging>pom</packaging>" + managed(dependency(OLD_GROUP, BFF, "3") + previousEntries));
-        publish(COMPANY_GROUP, BOM, "4.1.3-v.1", "<packaging>pom</packaging>" + managed(dependency(COMPANY_GROUP, BFF, "4") + currentEntries));
+        publish(COMPANY_GROUP, BOM, "4.1.3-v.2", "<packaging>pom</packaging>" + managed(dependency(COMPANY_GROUP, BFF, "4") + currentEntries));
         publish(OLD_GROUP, BFF, "3", "");
         publish(COMPANY_GROUP, BFF, "4", "");
     }

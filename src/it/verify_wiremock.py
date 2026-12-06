@@ -22,14 +22,14 @@ def seed_repository(repository, version):
     shutil.copyfile(PROJECT / "pom.xml", coordinates / f"rewrite-recipes-{version}.pom")
 
     # The full composite imports the company BOM. Keep the fixture BOM isolated from the user's Maven cache.
-    platform = repository / "ua/raiffeisen/myraif/myraif-platform-dependencies/4.1.3-v.1"
+    platform = repository / "ua/raiffeisen/myraif/myraif-platform-dependencies/4.1.3-v.2"
     platform.mkdir(parents=True)
-    (platform / "myraif-platform-dependencies-4.1.3-v.1.pom").write_text("""\
+    (platform / "myraif-platform-dependencies-4.1.3-v.2.pom").write_text("""\
 <project xmlns="http://maven.apache.org/POM/4.0.0">
     <modelVersion>4.0.0</modelVersion>
     <groupId>ua.raiffeisen.myraif</groupId>
     <artifactId>myraif-platform-dependencies</artifactId>
-    <version>4.1.3-v.1</version>
+    <version>4.1.3-v.2</version>
     <packaging>pom</packaging>
 </project>
 """)

@@ -18,7 +18,7 @@ From the root of the target Maven project, activate the Java recipe directly:
 
 ```bash
 mvn org.openrewrite.maven:rewrite-maven-plugin:6.25.0:dryRunNoFork \
-  -Drewrite.recipeArtifactCoordinates=io.github.arazei:rewrite-recipes:0.0.7 \
+  -Drewrite.recipeArtifactCoordinates=io.github.arazei:rewrite-recipes:0.0.8 \
   -Drewrite.activeRecipes=io.github.arazei.rewrite.recipes.ConfigureAvroTrust \
   -Drewrite.exportDatatables=true
 ```
@@ -34,7 +34,7 @@ The [composite recipe](examples/migration-boot4.yml) upgrades to Java 25 and the
 ```bash
 mvn -s settings.xml -U \
   org.openrewrite.maven:rewrite-maven-plugin:6.46.1:dryRun \
-  -Drewrite.recipeArtifactCoordinates="org.openrewrite.recipe:rewrite-static-analysis:2.41.1,org.openrewrite.recipe:rewrite-migrate-java:3.42.1,io.arconia.migrations:rewrite-spring:1.10.0,org.openrewrite.recipe:rewrite-spring:6.37.1,org.openrewrite.recipe:rewrite-testing-frameworks:3.44.0,io.github.arazei:rewrite-recipes:0.0.7" \
+  -Drewrite.recipeArtifactCoordinates="org.openrewrite.recipe:rewrite-static-analysis:2.41.1,org.openrewrite.recipe:rewrite-migrate-java:3.42.1,io.arconia.migrations:rewrite-spring:1.10.0,org.openrewrite.recipe:rewrite-spring:6.37.1,org.openrewrite.recipe:rewrite-testing-frameworks:3.44.0,io.github.arazei:rewrite-recipes:0.0.8" \
   -Drewrite.activeRecipes=io.github.arazei.rewrite.recipes.UpgradeToJava25AndSpringBoot4 \
   '-Drewrite.configLocation=/path/to/openrewrite/examples/migration-boot4.yml' \
   '-Drewrite.additionalPlainTextMasks=**/Dockerfile' \
@@ -50,7 +50,7 @@ The composite runs OpenRewrite's Spring Kafka 4 migration. It replaces fully qua
 
 After Arconia's Boot upgrade, the composite removes the direct Maven dependencies `org.springframework.boot:spring-boot-starter-zipkin` and `org.springframework.boot:spring-boot-starter-zipkin-test` to avoid conflicts with OpenTelemetry.
 
-`io.github.arazei.rewrite.recipes.migration.boot4.MigrateResilience4jSpringBoot4` replaces `resilience4j-spring-boot3` with `resilience4j-spring-boot4`, then excludes the old artifact from dependencies that bring it in transitively, including Spring Cloud Circuit Breaker. It uses `2.4.0` when the replacement has no managed version. For a service already on Spring Boot 4, activate this recipe directly with `io.github.arazei:rewrite-recipes:0.0.7` as the only recipe artifact. Verify the classpath with `mvn -s settings.xml dependency:tree -Dincludes=io.github.resilience4j:resilience4j-spring-boot3,io.github.resilience4j:resilience4j-spring-boot4` and start the application.
+`io.github.arazei.rewrite.recipes.migration.boot4.MigrateResilience4jSpringBoot4` replaces `resilience4j-spring-boot3` with `resilience4j-spring-boot4`, then excludes the old artifact from dependencies that bring it in transitively, including Spring Cloud Circuit Breaker. It uses `2.4.0` when the replacement has no managed version. For a service already on Spring Boot 4, activate this recipe directly with `io.github.arazei:rewrite-recipes:0.0.8` as the only recipe artifact. Verify the classpath with `mvn -s settings.xml dependency:tree -Dincludes=io.github.resilience4j:resilience4j-spring-boot3,io.github.resilience4j:resilience4j-spring-boot4` and start the application.
 
 The composite converts JUnit 4 tests to Jupiter in modules that resolve `junit:junit` on the test classpath. This step runs before the Testcontainers and Spring Boot upgrades. To recover a test that was partially migrated without the legacy classpath, restore its original JUnit 4 imports, including `import org.junit.Test;` if that import was removed, and temporarily add `junit:junit:4.13.2` in test scope. Run the composite again with `runNoFork`. OpenRewrite uses the dependency to resolve the old types and removes it during the JUnit migration.
 
@@ -58,7 +58,7 @@ The Testcontainers migration supplies image arguments and upgrades artifact coor
 
 `io.github.arazei.rewrite.recipes.migration.boot4.MigrateWireMockSpringBoot` converts `@AutoConfigureWireMock` before the Arconia upgrade. It preserves custom `stubs` locations, including `classpath*:wiremock/**/*.json`, through a WireMock mappings loader. It uses `wiremock-spring-boot:4.4.3` or a newer resolved version for Spring Boot 4.1's Jetty line. The `files` attribute can identify one literal `classpath:` or `file:` root. An unsupported `files` value fails the migration and identifies the source file for review.
 
-For a service already migrated to Boot 4 with `@EnableWireMock(stubs = ...)`, use `rewrite:runNoFork` with this recipe as `rewrite.activeRecipes` and `io.github.arazei:rewrite-recipes:0.0.7` as the only recipe artifact. Then run `mvn clean verify` with the service's usual Maven settings and profiles.
+For a service already migrated to Boot 4 with `@EnableWireMock(stubs = ...)`, use `rewrite:runNoFork` with this recipe as `rewrite.activeRecipes` and `io.github.arazei:rewrite-recipes:0.0.8` as the only recipe artifact. Then run `mvn clean verify` with the service's usual Maven settings and profiles.
 
 `io.github.arazei.rewrite.recipes.migration.boot4.RestoreSpringdocForOpenApi` runs after the MyRaif BOM migration. It reads the Maven OpenAPI Generator configuration for non-reactive Spring Boot 4 server generation with Springdoc. If the required MVC starter is missing from the compile classpath, it declares Springdoc directly and uses compatible Maven dependency management or Springdoc `3.2.1`. It preserves the previously resolved MVC starter when possible and defaults to the UI starter for Springdoc generation with Swagger UI enabled. Select this recipe by name with this project's JAR to repair an already migrated service that lost Springdoc.
 
@@ -66,20 +66,20 @@ For a service already migrated to Boot 4 with `@EnableWireMock(stubs = ...)`, us
 
 `io.github.arazei.rewrite.recipes.migration.boot4.DeclareHttpClientsApiDependencies` inspects main Java sources in the Maven artifact `myraif-http-clients-starter`. It declares the API dependencies used there, including `jackson-databind` for `tools.jackson.databind` types and `jackson-annotations` for `com.fasterxml.jackson.annotation` types. It uses compatible effective dependency management or a compatible resolved version. The `UnresolvedApiDependencies` data table lists dependencies for which Maven could not establish a replacement. Export it with `-Drewrite.exportDatatables=true`.
 
-`io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyDependencies` imports `ua.raiffeisen.myraif:myraif-platform-dependencies` at `4.1.3-v.1`. It uses either `myraif.platform.dependencies.version` or `myraif-platform-dependencies.version`, preferring the property already referenced by the BOM, then a property already declared in the POM. If both or neither are declared and the BOM does not reference either, it uses `myraif.platform.dependencies.version`. It always moves the direct `ua.aval.myraif:myraif-bff-error-handling-lib` declaration to `ua.raiffeisen.myraif`. For direct dependencies under either group ID prefix, it removes explicit versions only when the resolved MyRaif BOM manages that dependency type and classifier. If an unchanged dependency loses its managed version during the upgrade, the recipe restores the version from the original Maven model. The composite's final Maven step moves that version into dependency management. To run this step on its own, select its recipe name and pass `io.github.arazei:rewrite-recipes:0.0.7` as the only recipe artifact.
+`io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyDependencies` imports `ua.raiffeisen.myraif:myraif-platform-dependencies` at `4.1.3-v.2`. It uses either `myraif.platform.dependencies.version` or `myraif-platform-dependencies.version`, preferring the property already referenced by the BOM, then a property already declared in the POM. If both or neither are declared and the BOM does not reference either, it uses `myraif.platform.dependencies.version`. It always moves the direct `ua.aval.myraif:myraif-bff-error-handling-lib` declaration to `ua.raiffeisen.myraif`. For direct dependencies under either group ID prefix, it removes explicit versions only when the resolved MyRaif BOM manages that dependency type and classifier. If an unchanged dependency loses its managed version during the upgrade, the recipe restores the version from the original Maven model. The composite's final Maven step moves that version into dependency management. To run this step on its own, select its recipe name and pass `io.github.arazei:rewrite-recipes:0.0.8` as the only recipe artifact.
 
 `io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyJavaApi` updates imports and references to `ErrorCode`, `MyRaifException`, `CurrentUserContext`, and `DeviceFingerprint` to their new MyRaif Common API packages. It also replaces `RaiffeisenFeignException` with `WrapperFeignException` in both the import and Java type usages, without adapting constructor or method arguments. To preview just this step, run:
 
 ```bash
 mvn -s settings.xml org.openrewrite.maven:rewrite-maven-plugin:6.46.1:dryRun \
-  -Drewrite.recipeArtifactCoordinates=io.github.arazei:rewrite-recipes:0.0.7 \
+  -Drewrite.recipeArtifactCoordinates=io.github.arazei:rewrite-recipes:0.0.8 \
   -Drewrite.activeRecipes=io.github.arazei.rewrite.recipes.migration.boot4.MigrateCompanyJavaApi \
   -Drewrite.failOnInvalidActiveRecipes=true
 ```
 
 Run the Java API migration on the original service while Maven can still resolve the old types. The composite updates the POM and Java sources in the same patch, but Java is parsed against the original classpath. After applying the composite patch, run `mvn -s settings.xml verify` to check that the new libraries resolve and the existing calls compile against the replacement API.
 
-`io.github.arazei.rewrite.recipes.migration.boot4.MigrateSpringBootDockerfile` replaces the image in every `FROM` in files named `Dockerfile` with `harbor.shared.avalaunch.rbua/infra-resources/eclipse-temurin-base-image:25-jre-ubi10-minimal`, including `FROM` references to earlier stages. It preserves `--platform` and `AS` aliases and adds `WORKDIR /app` immediately after `FROM` only when that stage has no `WORKDIR`. To run just this step, use its recipe name and `io.github.arazei:rewrite-recipes:0.0.7` as the only recipe artifact, omit `rewrite.configLocation`, and keep the Dockerfile mask. Reinstall the recipe JAR to pick up changes to this step.
+`io.github.arazei.rewrite.recipes.migration.boot4.MigrateSpringBootDockerfile` replaces the image in every `FROM` in files named `Dockerfile` with `harbor.shared.avalaunch.rbua/infra-resources/eclipse-temurin-base-image:25-jre-ubi10-minimal`, including `FROM` references to earlier stages. It preserves `--platform` and `AS` aliases and adds `WORKDIR /app` immediately after `FROM` only when that stage has no `WORKDIR`. To run just this step, use its recipe name and `io.github.arazei:rewrite-recipes:0.0.8` as the only recipe artifact, omit `rewrite.configLocation`, and keep the Dockerfile mask. Reinstall the recipe JAR to pick up changes to this step.
 
 `io.github.arazei.rewrite.recipes.migration.boot4.MigrateSpringBootLayeredDockerfile` migrates the legacy `layertools` layout by renaming the builder JAR to `application.jar`, extracting with `jarmode=tools` into `extracted`, updating all four layer copies, and changing the exec-form `ENTRYPOINT` to `-jar application.jar` with the original JVM options. If a Dockerfile already uses `jarmode=tools` to extract and copy all four layers, the recipe uses the existing JAR filename. It removes `--launcher` from commands such as `extract --layers --launcher --destination . --force` when it can migrate the `ENTRYPOINT` for each stage that copies those layers. The `application` layer then contains the JAR that the runtime launches.
 
@@ -109,7 +109,7 @@ mvn -s settings.xml org.openrewrite.maven:rewrite-maven-plugin:6.46.1:dryRunNoFo
   -Drewrite.failOnInvalidActiveRecipes=true
 ```
 
-Use the same `io.github.arazei.rewrite.recipes.migration.boot4.` prefix to select any applicable cleanup recipe in `rewrite.activeRecipes`. For `RemoveLegacySwaggerCore`, install this project's JAR and add `io.github.arazei:rewrite-recipes:0.0.7` to `rewrite.recipeArtifactCoordinates`.
+Use the same `io.github.arazei.rewrite.recipes.migration.boot4.` prefix to select any applicable cleanup recipe in `rewrite.activeRecipes`. For `RemoveLegacySwaggerCore`, install this project's JAR and add `io.github.arazei:rewrite-recipes:0.0.8` to `rewrite.recipeArtifactCoordinates`.
 
 | Recipe | When to use it |
 | --- | --- |
@@ -161,7 +161,7 @@ To trust whole package hierarchies, run this from the root of the target project
 
 ```bash
 mvn org.openrewrite.maven:rewrite-maven-plugin:6.25.0:dryRunNoFork \
-  -Drewrite.recipeArtifactCoordinates=io.github.arazei:rewrite-recipes:0.0.7 \
+  -Drewrite.recipeArtifactCoordinates=io.github.arazei:rewrite-recipes:0.0.8 \
   -Drewrite.activeRecipes=io.github.arazei.rewrite.recipes.ConfigureAvroTrustByPrefix \
   '-Drewrite.configLocation=/path/to/openrewrite/examples/avro-trust-prefixes.yml'
 ```

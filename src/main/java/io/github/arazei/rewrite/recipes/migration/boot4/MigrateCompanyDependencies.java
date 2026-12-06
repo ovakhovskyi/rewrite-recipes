@@ -34,7 +34,7 @@ public final class MigrateCompanyDependencies extends ScanningRecipe<MigrateComp
     private static final String BOM_PROPERTY = "myraif.platform.dependencies.version";
     private static final String ALTERNATE_BOM_PROPERTY = "myraif-platform-dependencies.version";
     private static final String SELECTED_PROPERTY = "myraif.bom.selectedProperty";
-    private static final String BOM_VERSION = "4.1.3-v.1";
+    private static final String BOM_VERSION = "4.1.3-v.2";
     private static final String BOM = """
             <dependency>
                 <groupId>%s</groupId>

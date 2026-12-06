@@ -140,7 +140,7 @@ class ManageUnmanagedDependenciesTest {
                 pom(APP, "example", "app", "1", parent() + dependencies(dependency("example", "newly-managed", "2", "")
                         + dependency("example", "still-unmanaged", "2", ""))),
                 pom(PARENT, "example", "parent", "1", "<packaging>pom</packaging>\n"),
-                pom(Path.of("company-bom/pom.xml"), "ua.raiffeisen.myraif", "myraif-platform-dependencies", "4.1.3-v.1",
+                pom(Path.of("company-bom/pom.xml"), "ua.raiffeisen.myraif", "myraif-platform-dependencies", "4.1.3-v.2",
                         "<packaging>pom</packaging>\n" + management(dependency("example", "newly-managed", "1", ""))));
 
         Xml.Document after = rewriteApp(migrationWithNewManagement(), sources, ctx);

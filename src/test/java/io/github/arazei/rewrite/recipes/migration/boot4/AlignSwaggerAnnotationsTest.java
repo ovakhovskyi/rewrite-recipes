@@ -275,7 +275,7 @@ class AlignSwaggerAnnotationsTest {
         String company = "ua.raiffeisen.myraif";
         String bom = "myraif-platform-dependencies";
         publish(company, bom, "3", "<packaging>pom</packaging>");
-        publish(company, bom, "4.1.3-v.1", "<packaging>pom</packaging>" + managed(
+        publish(company, bom, "4.1.3-v.2", "<packaging>pom</packaging>" + managed(
                 dependency(SWAGGER, "swagger-annotations", CORE_VERSION, "")
                         + dependency(VALIDATION, "jakarta.validation-api", "3.1.1", "")
                         + dependency(JACKSON_3, "jackson-databind", "3.1.8", "")));
@@ -384,7 +384,7 @@ class AlignSwaggerAnnotationsTest {
         String bom = "myraif-platform-dependencies";
         publish(oldCompany, bff, "3", dependencies(springdoc("2.8.0")));
         publish(company, bff, "4", "");
-        publish(company, bom, "4.1.3-v.1", "<packaging>pom</packaging><dependencyManagement>"
+        publish(company, bom, "4.1.3-v.2", "<packaging>pom</packaging><dependencyManagement>"
                 + dependencies(dependency(company, bff, "4", "")) + "</dependencyManagement>");
 
         var ctx = context();
@@ -459,7 +459,7 @@ class AlignSwaggerAnnotationsTest {
         publish(company, "legacy-only", "6", "");
         publish(company, bom, "3", "<packaging>pom</packaging>" + "<dependencyManagement>"
                 + dependencies(dependency(company, "legacy-only", "6", "")) + "</dependencyManagement>");
-        publish(company, bom, "4.1.3-v.1", "<packaging>pom</packaging>"
+        publish(company, bom, "4.1.3-v.2", "<packaging>pom</packaging>"
                 + "<dependencyManagement>" + dependencies(dependency(company, bff, "4", "")) + "</dependencyManagement>");
 
         var ctx = context();
